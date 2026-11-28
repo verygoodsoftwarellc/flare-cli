@@ -19,7 +19,7 @@ var (
 	allowedHours = []int{1, 6, 24, 48, 168, 672}
 	namespaces   = []string{"web", "job", "db", "http", "cache", "view"}
 	dimensions   = []string{"namespace", "service", "target", "operation"}
-	querySorts   = []string{"count", "sum", "avg", "error_rate"}
+	querySorts   = []string{"count", "sum", "avg", "error_rate", "slow", "slo"}
 	sorts        = append(slices.Clone(querySorts), "impact")
 	directions   = []string{"asc", "desc"}
 )
@@ -28,6 +28,8 @@ const (
 	maxFilterLength = 255
 	maxQueryLimit   = 100
 	maxSeriesLimit  = 25
+
+	maxOverviewEnvironments = 25
 
 	windowHelp    = "Windows of 1 or 6 hours use minute buckets, 24 to 168 hours use hour buckets, and 672 hours uses day buckets; hours 1 is a rolling 60 minute window ending now."
 	seriesHelp    = "Every series is {count, sum, error_count} arrays aligned to the response's buckets array (per-bucket avg = sum/count); data_through is the latest bucket with data."
@@ -275,23 +277,29 @@ func dataThrough(value *string, resolution string) string {
 
 func newMetricsCommand(options *rootOptions) *cobra.Command {
 	parent := &cobra.Command{Use: "metrics", Short: "Inspect performance metrics"}
-	parent.AddCommand(newOverviewCommand(options), newNamespaceCommand(options), newNamespaceOverviewCommand(options), newSeriesCommand(options), newQueryCommand(options))
+	parent.AddCommand(newOverviewCommand(options, "overview"), newNamespaceCommand(options), newNamespaceOverviewCommand(options), newSeriesCommand(options), newQueryCommand(options))
 	return parent
 }
 
-func newOverviewCommand(options *rootOptions) *cobra.Command {
+// newOverviewCommand is GET /api/v1/overviews, as `metrics overview` and as
+// `environment overviews`.
+func newOverviewCommand(options *rootOptions, use string) *cobra.Command {
 	var environmentIDs []int64
 	var hours, limit int
 	var sort string
 	command := &cobra.Command{
-		Use:   "overview",
+		Use:   use,
 		Short: "Summarize one or more environments",
+		Long: "Per-namespace stats, the top operations in each namespace, and the window's deploys for up to " +
+			strconv.Itoa(maxOverviewEnvironments) + " environments at once, as on each environment's page in Flare.",
 		RunE: func(command *cobra.Command, _ []string) error {
 			if len(environmentIDs) == 0 {
 				return errors.New("at least one --environment is required")
 			}
-			client, err := options.client()
-			if err != nil {
+			if len(environmentIDs) > maxOverviewEnvironments {
+				return fmt.Errorf("at most %d environments at once", maxOverviewEnvironments)
+			}
+			if err := errors.Join(validHours(hours), oneOf("sort", sort, sorts), validLimit(limit, maxSeriesLimit)); err != nil {
 				return err
 			}
 			ids := make([]string, len(environmentIDs))
@@ -304,50 +312,49 @@ func newOverviewCommand(options *rootOptions) *cobra.Command {
 				"sort":            {sort},
 				"limit":           {strconv.Itoa(limit)},
 			}
-			var response api.OverviewsResponse
-			if err := client.Get(command.Context(), "/api/v1/overviews", query, &response); err != nil {
-				return err
-			}
-			if options.json {
-				return writeJSON(options.output, response)
-			}
-			rows := [][]string{}
-			for _, overview := range response.Overviews {
-				for _, namespace := range overview.Namespaces {
-					rows = append(rows, append([]string{overview.Environment.Name, namespace.Namespace}, statsCells(namespace.Count, namespace.Sum, namespace.Avg, namespace.ErrorRate)...))
-				}
-			}
-			if err := writeTable(options.output, append([]string{"ENVIRONMENT", "NAMESPACE"}, statsHeader...), rows); err != nil {
-				return err
-			}
-			for _, overview := range response.Overviews {
-				for _, namespace := range overview.Namespaces {
-					if len(namespace.Operations) == 0 {
-						continue
-					}
-					fmt.Fprintf(options.output, "\n%s %s: top operations by %s\n", printable(overview.Environment.Name), printable(namespace.Namespace), sort)
-					if err := writeTable(options.output, operationHeader, metricRows(namespace.Operations)); err != nil {
-						return err
-					}
-				}
-			}
-			for _, overview := range response.Overviews {
-				if len(overview.Changes) == 0 {
-					continue
-				}
-				fmt.Fprintf(options.output, "\n%s: deploys\n", printable(overview.Environment.Name))
-				if err := writeTable(options.output, []string{"TIME", "REVISION", "ROLLOUT"}, deployRows(overview.Changes)); err != nil {
-					return err
-				}
-			}
-			return nil
+			return show(command.Context(), options, get("/api/v1/overviews", query), func(response api.OverviewsResponse) error {
+				return writeOverviews(options, response, sort)
+			})
 		},
 	}
-	command.Flags().Int64SliceVarP(&environmentIDs, "environment", "e", nil, "environment ID (repeatable)")
+	command.Flags().Int64SliceVarP(&environmentIDs, "environment", "e", nil, fmt.Sprintf("environment ID (repeatable or comma separated, at most %d)", maxOverviewEnvironments))
 	command.Flags().IntVar(&hours, "hours", 24, "time window: "+joinInts(allowedHours))
 	command.Flags().StringVar(&sort, "sort", "sum", "rank operations by "+strings.Join(sorts, ", "))
-	command.Flags().IntVar(&limit, "limit", 5, "top operations per namespace (1-25)")
+	command.Flags().IntVar(&limit, "limit", 5, fmt.Sprintf("top operations per namespace (1-%d)", maxSeriesLimit))
 	return command
+}
+
+func writeOverviews(options *rootOptions, response api.OverviewsResponse, sort string) error {
+	rows := [][]string{}
+	for _, overview := range response.Overviews {
+		for _, namespace := range overview.Namespaces {
+			rows = append(rows, append([]string{overview.Environment.Name, namespace.Namespace}, statsCells(namespace.Count, namespace.Sum, namespace.Avg, namespace.ErrorRate)...))
+		}
+	}
+	if err := writeTable(options.output, append([]string{"ENVIRONMENT", "NAMESPACE"}, statsHeader...), rows); err != nil {
+		return err
+	}
+	for _, overview := range response.Overviews {
+		for _, namespace := range overview.Namespaces {
+			if len(namespace.Operations) == 0 {
+				continue
+			}
+			fmt.Fprintf(options.output, "\n%s %s: top operations by %s\n", printable(overview.Environment.Name), printable(namespace.Namespace), sort)
+			if err := writeTable(options.output, operationHeader, metricRows(namespace.Operations)); err != nil {
+				return err
+			}
+		}
+	}
+	for _, overview := range response.Overviews {
+		if len(overview.Changes) == 0 {
+			continue
+		}
+		fmt.Fprintf(options.output, "\n%s: deploys\n", printable(overview.Environment.Name))
+		if err := writeTable(options.output, []string{"TIME", "REVISION", "ROLLOUT"}, deployRows(overview.Changes)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func newNamespaceCommand(options *rootOptions) *cobra.Command {
@@ -361,10 +368,6 @@ func newNamespaceCommand(options *rootOptions) *cobra.Command {
 			if err := scope.validate(true); err != nil {
 				return err
 			}
-			client, err := options.client()
-			if err != nil {
-				return err
-			}
 			query := scope.values()
 			query.Set("sort", sort)
 			query.Set("direction", direction)
@@ -373,17 +376,10 @@ func newNamespaceCommand(options *rootOptions) *cobra.Command {
 			if cursor != "" {
 				query.Set("cursor", cursor)
 			}
-			var response api.NamespaceResponse
-			if err := client.Get(command.Context(), scope.namespacePath("/operations"), query, &response); err != nil {
-				return err
-			}
-			if options.json {
-				return writeJSON(options.output, response)
-			}
-			if response.Pagination.Next != nil {
-				fmt.Fprintf(options.errors, "More operations: run the same command with --cursor %s\n", *response.Pagination.Next)
-			}
-			return writeTable(options.output, operationHeader, metricRows(response.Operations))
+			return show(command.Context(), options, get(scope.namespacePath("/operations"), query), func(response api.NamespaceResponse) error {
+				nextPageHint(options, "operations", response.Pagination.Next)
+				return writeTable(options.output, operationHeader, metricRows(response.Operations))
+			})
 		},
 	}
 	scope.bindFlags(command, strings.Join(namespaces, ", "))
@@ -408,28 +404,19 @@ func newNamespaceOverviewCommand(options *rootOptions) *cobra.Command {
 			if err := scope.validate(true); err != nil {
 				return err
 			}
-			client, err := options.client()
-			if err != nil {
-				return err
-			}
 			query := scope.values()
 			query.Set("limit", strconv.Itoa(limit))
-			var response api.NamespaceOverviewResponse
-			if err := client.Get(command.Context(), scope.namespacePath(""), query, &response); err != nil {
-				return err
-			}
-			if options.json {
-				return writeJSON(options.output, response)
-			}
-			fmt.Fprintf(options.output, "%s %s: %s, %s of environment time (%d %s buckets, %s)\n\n",
-				printable(response.Environment.Name), printable(response.Namespace), statsSummary(response.Stats), impactCell(response.Stats.Impact),
-				len(response.Buckets), response.Bucket, dataThrough(response.DataThrough, response.Bucket))
-			fmt.Fprintln(options.output, "Top by sum")
-			if err := writeTable(options.output, operationHeader, rankedRows(response.TopBySum)); err != nil {
-				return err
-			}
-			fmt.Fprintln(options.output, "\nTop by count")
-			return writeTable(options.output, operationHeader, rankedRows(response.TopByCount))
+			return show(command.Context(), options, get(scope.namespacePath(""), query), func(response api.NamespaceOverviewResponse) error {
+				fmt.Fprintf(options.output, "%s %s: %s, %s of environment time (%d %s buckets, %s)\n\n",
+					printable(response.Environment.Name), printable(response.Namespace), statsSummary(response.Stats), impactCell(response.Stats.Impact),
+					len(response.Buckets), response.Bucket, dataThrough(response.DataThrough, response.Bucket))
+				fmt.Fprintln(options.output, "Top by sum")
+				if err := writeTable(options.output, operationHeader, rankedRows(response.TopBySum)); err != nil {
+					return err
+				}
+				fmt.Fprintln(options.output, "\nTop by count")
+				return writeTable(options.output, operationHeader, rankedRows(response.TopByCount))
+			})
 		},
 	}
 	scope.bindFlags(command, strings.Join(namespaces, ", "))
@@ -449,27 +436,18 @@ func newSeriesCommand(options *rootOptions) *cobra.Command {
 			if err := errors.Join(scope.validate(true), selector.validate()); err != nil {
 				return err
 			}
-			client, err := options.client()
-			if err != nil {
-				return err
-			}
 			query := scope.values()
 			selector.apply(query)
-			var response api.OperationSeriesResponse
-			if err := client.Get(command.Context(), scope.namespacePath("/series"), query, &response); err != nil {
-				return err
-			}
-			if options.json {
-				return writeJSON(options.output, response)
-			}
-			rows, err := seriesRows(response.Buckets, response.Bucket, response.Series)
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(options.output, "%s %s: %s (%d %s buckets, %s)\n\n",
-				printable(response.Environment.Name), printable(response.Namespace), statsSummary(response.Stats),
-				len(response.Buckets), response.Bucket, dataThrough(response.DataThrough, response.Bucket))
-			return writeTable(options.output, append([]string{"TIME"}, statsHeader...), rows)
+			return show(command.Context(), options, get(scope.namespacePath("/series"), query), func(response api.OperationSeriesResponse) error {
+				rows, err := seriesRows(response.Buckets, response.Bucket, response.Series)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(options.output, "%s %s: %s (%d %s buckets, %s)\n\n",
+					printable(response.Environment.Name), printable(response.Namespace), statsSummary(response.Stats),
+					len(response.Buckets), response.Bucket, dataThrough(response.DataThrough, response.Bucket))
+				return writeTable(options.output, append([]string{"TIME"}, statsHeader...), rows)
+			})
 		},
 	}
 	scope.bindFlags(command, strings.Join(namespaces, ", "))
@@ -497,10 +475,6 @@ func newQueryCommand(options *rootOptions) *cobra.Command {
 			if minCount < 0 {
 				return errors.New("min-count must be 0 or more")
 			}
-			client, err := options.client()
-			if err != nil {
-				return err
-			}
 			query := scope.values()
 			if scope.Namespace != "" {
 				query.Set("namespace", scope.Namespace)
@@ -518,33 +492,9 @@ func newQueryCommand(options *rootOptions) *cobra.Command {
 			if minCount > 0 {
 				query.Set("min_count", strconv.Itoa(minCount))
 			}
-			var response api.QueryResponse
-			if err := client.Get(command.Context(), scope.environmentPath("/metrics"), query, &response); err != nil {
-				return err
-			}
-			if options.json {
-				return writeJSON(options.output, response)
-			}
-			fmt.Fprintf(options.output, "%s: %s (%s)\n",
-				printable(response.Environment.Name), statsSummary(response.Total.Stats), dataThrough(response.DataThrough, response.Bucket))
-			if len(response.Groups) == 0 {
-				return nil
-			}
-			fmt.Fprintln(options.output)
-			header := []string{"LABEL"}
-			for _, dimension := range response.GroupBy {
-				header = append(header, strings.ToUpper(dimension))
-			}
-			header = append(append(header, statsHeader...), "IMPACT")
-			rows := make([][]string, 0, len(response.Groups))
-			for _, group := range response.Groups {
-				row := []string{group.Label}
-				for _, dimension := range response.GroupBy {
-					row = append(row, selectorValue(group.Selector, dimension))
-				}
-				rows = append(rows, append(append(row, statsCells(group.Count, group.Sum, group.Avg, group.ErrorRate)...), impactCell(group.Impact)))
-			}
-			return writeTable(options.output, header, rows)
+			return show(command.Context(), options, get(scope.environmentPath("/metrics"), query), func(response api.QueryResponse) error {
+				return writeQuery(options, response)
+			})
 		},
 	}
 	scope.bindFlags(command, "filter: "+strings.Join(namespaces, ", "))
@@ -556,4 +506,27 @@ func newQueryCommand(options *rootOptions) *cobra.Command {
 	command.Flags().BoolVar(&series, "series", false, "attach a bucketed series to the total and each group (JSON output)")
 	command.Flags().IntVar(&minCount, "min-count", 0, "ignore groups with fewer requests (useful with --sort error_rate)")
 	return command
+}
+
+func writeQuery(options *rootOptions, response api.QueryResponse) error {
+	fmt.Fprintf(options.output, "%s: %s (%s)\n",
+		printable(response.Environment.Name), statsSummary(response.Total.Stats), dataThrough(response.DataThrough, response.Bucket))
+	if len(response.Groups) == 0 {
+		return nil
+	}
+	fmt.Fprintln(options.output)
+	header := []string{"LABEL"}
+	for _, dimension := range response.GroupBy {
+		header = append(header, strings.ToUpper(dimension))
+	}
+	header = append(append(header, statsHeader...), "IMPACT")
+	rows := make([][]string, 0, len(response.Groups))
+	for _, group := range response.Groups {
+		row := []string{group.Label}
+		for _, dimension := range response.GroupBy {
+			row = append(row, selectorValue(group.Selector, dimension))
+		}
+		rows = append(rows, append(append(row, statsCells(group.Count, group.Sum, group.Avg, group.ErrorRate)...), impactCell(group.Impact)))
+	}
+	return writeTable(options.output, header, rows)
 }

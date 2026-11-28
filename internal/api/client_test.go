@@ -104,3 +104,37 @@ func TestGetAddsScopeHintToForbiddenErrors(t *testing.T) {
 		t.Fatalf("unexpected forbidden error %v", err)
 	}
 }
+
+func TestOnlyScopeRefusalsGetTheScopeHint(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusForbidden)
+		_, _ = writer.Write([]byte(`{"detail":"You need to be an admin or owner to manage environments."}`))
+	}))
+	defer server.Close()
+
+	client := New(server.URL, "flare_pat_test")
+	client.ScopeHint = "Run `flare-cli auth login`."
+	_, err := client.Do(context.Background(), http.MethodPut, "/api/v1/environments/1/alert_policy", nil, map[string]any{"enabled": true})
+	if err == nil || err.Error() != "You need to be an admin or owner to manage environments." {
+		t.Fatalf("unexpected forbidden error %v", err)
+	}
+}
+
+func TestDoSendsJSONAndReturnsTheBodyAsSent(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil || body["count"] != 10.0 {
+			t.Errorf("body %v (%v)", body, err)
+		}
+		if request.Method != http.MethodPost || request.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("%s with content type %q", request.Method, request.Header.Get("Content-Type"))
+		}
+		_, _ = writer.Write([]byte(`{"id":3, "unknown":1.50}`))
+	}))
+	defer server.Close()
+
+	body, err := New(server.URL, "flare_pat_test").Do(context.Background(), http.MethodPost, "/api/v1/trace_rules/3/extend", nil, map[string]any{"count": 10})
+	if err != nil || string(body) != `{"id":3, "unknown":1.50}` {
+		t.Fatalf("body %s, err %v", body, err)
+	}
+}

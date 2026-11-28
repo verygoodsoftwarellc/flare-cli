@@ -24,7 +24,7 @@ func TestOverviewListsDeploysLikeTheEnvironmentPage(t *testing.T) {
 
 	output := &bytes.Buffer{}
 	options := &rootOptions{name: "flare-cli", apiURL: server.URL, output: output, errors: &bytes.Buffer{}}
-	command := newOverviewCommand(options)
+	command := newOverviewCommand(options, "overview")
 	command.SetArgs([]string{"-e", "1", "-e", "2"})
 	if err := command.Execute(); err != nil {
 		t.Fatal(err)
@@ -66,7 +66,7 @@ func TestTablesAndHeadingsDropInvisibleCharacters(t *testing.T) {
 
 	output := &bytes.Buffer{}
 	options := &rootOptions{name: "flare-cli", apiURL: server.URL, output: output, errors: &bytes.Buffer{}}
-	command := newOverviewCommand(options)
+	command := newOverviewCommand(options, "overview")
 	command.SetArgs([]string{"-e", "1"})
 	if err := command.Execute(); err != nil {
 		t.Fatal(err)

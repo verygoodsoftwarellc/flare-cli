@@ -77,7 +77,7 @@ func TestOverviewTableShowsTopOperations(t *testing.T) {
 
 	output := &bytes.Buffer{}
 	options := &rootOptions{name: "flare-cli", apiURL: server.URL, output: output, errors: &bytes.Buffer{}}
-	command := newOverviewCommand(options)
+	command := newOverviewCommand(options, "overview")
 	command.SetArgs([]string{"-e", "1", "--sort", "count", "--limit", "1"})
 	if err := command.Execute(); err != nil {
 		t.Fatal(err)
@@ -157,5 +157,25 @@ func TestMetricsCommandsTakeTheEnvironmentInThePath(t *testing.T) {
 	}
 	if query.Get("hours") != "24" {
 		t.Errorf("hours = %q, want 24", query.Get("hours"))
+	}
+}
+
+func TestMetricsJSONKeepsFieldsTheCLIDoesNotKnow(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = writer.Write([]byte(`{"operations":[{"operation":"UsersController#index","slow_rate":2.50,"slo_threshold_ms":500}],"pagination":{"next":null}}`))
+	}))
+	defer server.Close()
+	t.Setenv("FLARE_TOKEN", "flare_pat_test")
+
+	output := &bytes.Buffer{}
+	command := newNamespaceCommand(&rootOptions{name: "flare-cli", apiURL: server.URL, json: true, output: output, errors: &bytes.Buffer{}})
+	command.SetArgs([]string{"-e", "1", "-n", "web"})
+	if err := command.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"slow_rate": 2.50`, `"slo_threshold_ms": 500`} {
+		if !strings.Contains(output.String(), want) {
+			t.Fatalf("missing %s in:\n%s", want, output)
+		}
 	}
 }

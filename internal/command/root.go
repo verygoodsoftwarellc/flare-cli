@@ -36,9 +36,14 @@ func Execute(name string) error {
 }
 
 func newRootCommand(name string) *cobra.Command {
-	options := &rootOptions{name: name, output: os.Stdout, errors: os.Stderr, input: os.Stdin}
+	return newRootCommandWith(&rootOptions{name: name, output: os.Stdout, errors: os.Stderr, input: os.Stdin})
+}
+
+// newRootCommandWith builds the command tree around options, whose flag
+// fields the root's persistent flags then set.
+func newRootCommandWith(options *rootOptions) *cobra.Command {
 	command := &cobra.Command{
-		Use:           name,
+		Use:           options.name,
 		Short:         "Inspect application performance in Flare",
 		Version:       version.Current(),
 		SilenceUsage:  true,
