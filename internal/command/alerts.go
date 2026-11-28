@@ -14,10 +14,9 @@ import (
 
 // The server's allowed values for alerts.
 var (
-	alertStates     = []string{"all", "firing", "resolved", "reported"}
-	alertLevels     = []string{"sensitive", "balanced", "quiet"}
-	alertNamespaces = []string{"web", "job"}
-	alertMutes      = []string{"1h", "1d", "1w", "forever"}
+	alertStates = []string{"all", "firing", "resolved", "reported"}
+	alertLevels = []string{"sensitive", "balanced", "quiet"}
+	alertMutes  = []string{"1h", "1d", "1w", "forever"}
 )
 
 const levelsHelp = "sensitive (99.9%), balanced (99.5%) or quiet (99%) of requests or jobs fast and successful; the higher the target, the sooner it alerts"
@@ -41,7 +40,7 @@ func newAlertsCommand(options *rootOptions) *cobra.Command {
 }
 
 func newAlertsListCommand(options *rootOptions) *cobra.Command {
-	var environmentID int64
+	var environment environmentFlag
 	var state string
 	var page pageFlags
 	command := &cobra.Command{
@@ -52,12 +51,12 @@ func newAlertsListCommand(options *rootOptions) *cobra.Command {
 			"state is firing, resolved, or reported (deploy regressions and error alerts, which never resolve). " +
 			"--state filters. Read one with `alerts view`.",
 		RunE: func(command *cobra.Command, _ []string) error {
-			if err := errors.Join(requireEnvironment(environmentID), oneOf("state", state, alertStates), validLimit(page.limit, maxListLimit)); err != nil {
+			if err := errors.Join(environment.validate(), oneOf("state", state, alertStates), page.validate()); err != nil {
 				return err
 			}
 			query := url.Values{"state": {state}}
 			page.apply(query)
-			return show(command.Context(), options, get(environmentPath(environmentID, "/alerts"), query), func(response api.AlertsResponse) error {
+			return show(command.Context(), options, get(environment.path("/alerts"), query), func(response api.AlertsResponse) error {
 				rows := make([][]string, 0, len(response.Alerts))
 				for _, alert := range response.Alerts {
 					rows = append(rows, []string{fmt.Sprint(alert.ID), localTime(alert.StartedAt), alert.Kind, alert.Severity, alert.State,
@@ -68,7 +67,7 @@ func newAlertsListCommand(options *rootOptions) *cobra.Command {
 			})
 		},
 	}
-	command.Flags().Int64VarP(&environmentID, "environment", "e", 0, "environment ID (required)")
+	environment.bind(command)
 	command.Flags().StringVar(&state, "state", "all", "alerts in state: "+strings.Join(alertStates, ", "))
 	page.bind(command, "alerts")
 	return command
@@ -104,11 +103,11 @@ func newAlertsViewCommand(options *rootOptions) *cobra.Command {
 					{"Started", localTime(alert.StartedAt)},
 					{"Resolved", optionalTime(alert.ResolvedAt)},
 					{"SLO target", percentValue(alert.SloTarget)},
-					{"Burn rate", windowValues(alert.BurnRate, func(value any) string { return fmt.Sprintf("%vx", value) })},
-					{"Failure rate", windowValues(toAny(alert.FailureRate), func(value any) string { return fmt.Sprintf("%.2f%%", value.(float64)*100) })},
+					{"Burn rate", windowValues(alert.BurnRate, func(value float64) string { return fmt.Sprintf("%vx", value) })},
+					{"Failure rate", windowValues(alert.FailureRate, func(value float64) string { return fmt.Sprintf("%.2f%%", value*100) })},
 				}
 				if alert.PriorCount != nil {
-					fields = append(fields, [2]string{"Prior count", fmt.Sprintf("%v in %v minutes", alert.PriorCount, alert.WindowMinutes)})
+					fields = append(fields, [2]string{"Prior count", fmt.Sprintf("%d in %d minutes", *alert.PriorCount, alert.WindowMinutes)})
 				}
 				if alert.Change != nil {
 					fields = append(fields, [2]string{"Deploy", alert.Change.Revision + " at " + localTime(alert.Change.OccurredAt)})
@@ -126,17 +125,9 @@ func newAlertsViewCommand(options *rootOptions) *cobra.Command {
 	}
 }
 
-func toAny(values map[string]float64) map[string]any {
-	converted := make(map[string]any, len(values))
-	for key, value := range values {
-		converted[key] = value
-	}
-	return converted
-}
-
 // windowValues lists per-window numbers, such as burn rate by 1h and 5m,
 // skipping windows with none.
-func windowValues(values map[string]any, format func(any) string) string {
+func windowValues(values map[string]*float64, format func(float64) string) string {
 	windows := make([]string, 0, len(values))
 	for window, value := range values {
 		if value != nil {
@@ -146,16 +137,16 @@ func windowValues(values map[string]any, format func(any) string) string {
 	sort.Strings(windows)
 	parts := make([]string, 0, len(windows))
 	for _, window := range windows {
-		parts = append(parts, window+" "+format(values[window]))
+		parts = append(parts, window+" "+format(*values[window]))
 	}
 	return strings.Join(parts, ", ")
 }
 
-func percentValue(value any) string {
+func percentValue(value *float64) string {
 	if value == nil {
 		return ""
 	}
-	return fmt.Sprintf("%v%%", value)
+	return fmt.Sprintf("%v%%", *value)
 }
 
 func levelText(level api.AlertLevel) string {
@@ -197,7 +188,7 @@ func stringValue(value *string) string {
 }
 
 func newAlertPolicyViewCommand(options *rootOptions) *cobra.Command {
-	var environmentID int64
+	var environment environmentFlag
 	command := &cobra.Command{
 		Use:   "view",
 		Short: "Show an environment's alert settings and overrides",
@@ -205,15 +196,15 @@ func newAlertPolicyViewCommand(options *rootOptions) *cobra.Command {
 			"alerting at their own level or muted. An environment without settings yet reads as off, balanced, deploy " +
 			"regressions on. Needs permission to manage the project's environments.",
 		RunE: func(command *cobra.Command, _ []string) error {
-			if err := requireEnvironment(environmentID); err != nil {
+			if err := environment.validate(); err != nil {
 				return err
 			}
-			return show(command.Context(), options, get(environmentPath(environmentID, "/alert_policy"), nil), func(policy api.AlertPolicy) error {
+			return show(command.Context(), options, get(environment.path("/alert_policy"), nil), func(policy api.AlertPolicy) error {
 				return writeAlertPolicy(options, policy)
 			})
 		},
 	}
-	command.Flags().Int64VarP(&environmentID, "environment", "e", 0, "environment ID (required)")
+	environment.bind(command)
 	return command
 }
 
@@ -234,7 +225,7 @@ func writeAlertPolicy(options *rootOptions, policy api.AlertPolicy) error {
 }
 
 func newAlertPolicyUpdateCommand(options *rootOptions) *cobra.Command {
-	var environmentID int64
+	var environment environmentFlag
 	var enabled, deployRegressions bool
 	var level string
 	command := &cobra.Command{
@@ -245,7 +236,7 @@ func newAlertPolicyUpdateCommand(options *rootOptions) *cobra.Command {
 			"they are. Needs the alerts:write scope and permission to manage the project's environments.",
 		Example: "  flare-cli alerts policy update -e 123 --enabled --level balanced\n  flare-cli alerts policy update -e 123 --enabled=false",
 		RunE: func(command *cobra.Command, _ []string) error {
-			if err := requireEnvironment(environmentID); err != nil {
+			if err := environment.validate(); err != nil {
 				return err
 			}
 			flags := command.Flags()
@@ -265,13 +256,13 @@ func newAlertPolicyUpdateCommand(options *rootOptions) *cobra.Command {
 			if len(body) == 0 {
 				return errors.New("give at least one of --enabled, --level or --deploy-regressions")
 			}
-			call := request{method: http.MethodPut, path: environmentPath(environmentID, "/alert_policy"), body: body}
+			call := request{method: http.MethodPut, path: environment.path("/alert_policy"), body: body}
 			return show(command.Context(), options, call, func(policy api.AlertPolicy) error {
 				return writeAlertPolicy(options, policy)
 			})
 		},
 	}
-	command.Flags().Int64VarP(&environmentID, "environment", "e", 0, "environment ID (required)")
+	environment.bind(command)
 	command.Flags().BoolVar(&enabled, "enabled", false, "turn alerts on (--enabled) or off (--enabled=false)")
 	command.Flags().StringVar(&level, "level", "", "how soon alerts fire: "+strings.Join(alertLevels, ", "))
 	command.Flags().BoolVar(&deployRegressions, "deploy-regressions", false, "turn bad-deploy alerts on, or off with =false")
@@ -280,35 +271,25 @@ func newAlertPolicyUpdateCommand(options *rootOptions) *cobra.Command {
 
 // alertOperation names one web or job operation for an override.
 type alertOperation struct {
-	environmentID int64
-	namespace     string
-	service       string
-	target        string
+	environment environmentFlag
+	operationFlags
+	service string
 }
 
 func (operation *alertOperation) bind(command *cobra.Command) {
-	command.Flags().Int64VarP(&operation.environmentID, "environment", "e", 0, "environment ID (required)")
-	command.Flags().StringVarP(&operation.namespace, "namespace", "n", "", "the operation's namespace: "+strings.Join(alertNamespaces, " or ")+" (required)")
+	operation.environment.bind(command)
+	operation.operationFlags.bind(command, "the operation's namespace: %s (required)",
+		"the operation's target, e.g. UsersController#show or EventJob (required)")
 	command.Flags().StringVar(&operation.service, "service", "", "the operation's service, as metrics namespace --json or alerts list give it")
-	command.Flags().StringVar(&operation.target, "target", "", "the operation's target, e.g. UsersController#show or EventJob (required)")
 }
 
 func (operation alertOperation) validate() error {
-	var problems []error
-	problems = append(problems, requireEnvironment(operation.environmentID))
-	if operation.namespace == "" {
-		problems = append(problems, errors.New("namespace is required"))
-	} else {
-		problems = append(problems, oneOf("namespace", operation.namespace, alertNamespaces))
-	}
-	if operation.target == "" {
-		problems = append(problems, errors.New("target is required"))
-	}
-	return errors.Join(append(problems, maxLength("service", operation.service), maxLength("target", operation.target))...)
+	return errors.Join(operation.environment.validate(), operation.operationFlags.validate(false), maxLength("service", operation.service))
 }
 
-func (operation alertOperation) values() map[string]any {
-	return map[string]any{"namespace": operation.namespace, "service": operation.service, "target": operation.target}
+// values name the operation the way the overrides endpoint takes it.
+func (operation alertOperation) values() map[string]string {
+	return map[string]string{"namespace": operation.namespace, "service": operation.service, "target": operation.target}
 }
 
 // writeOverride says how the operation alerts now.
@@ -322,7 +303,7 @@ func writeOverride(options *rootOptions, response api.AlertOverrideResponse) err
 		}
 		status = "alerts at " + level + ", muted " + muteText(*override)
 	}
-	fmt.Fprintf(options.output, "%s: %s\n", printable(response.Operation), printable(status))
+	fmt.Fprintf(options.output, "%s: %s\n", response.Operation, status)
 	return nil
 }
 
@@ -349,7 +330,10 @@ func newAlertOverrideSetCommand(options *rootOptions) *cobra.Command {
 			if level == "" && mute == "" {
 				return errors.New("give --level or --mute")
 			}
-			body := operation.values()
+			body := map[string]any{}
+			for key, value := range operation.values() {
+				body[key] = value
+			}
 			if level != "" {
 				if err := oneOf("level", level, alertLevels); err != nil {
 					return err
@@ -361,7 +345,7 @@ func newAlertOverrideSetCommand(options *rootOptions) *cobra.Command {
 				}
 				body["mute"] = mute
 			}
-			call := request{method: http.MethodPut, path: environmentPath(operation.environmentID, "/alert_overrides"), body: body}
+			call := request{method: http.MethodPut, path: operation.environment.path("/alert_overrides"), body: body}
 			return show(command.Context(), options, call, func(response api.AlertOverrideResponse) error {
 				return writeOverride(options, response)
 			})
@@ -384,8 +368,11 @@ func newAlertOverrideRemoveCommand(options *rootOptions) *cobra.Command {
 			if err := operation.validate(); err != nil {
 				return err
 			}
-			query := url.Values{"namespace": {operation.namespace}, "service": {operation.service}, "target": {operation.target}}
-			call := request{method: http.MethodDelete, path: environmentPath(operation.environmentID, "/alert_overrides"), query: query}
+			query := url.Values{}
+			for key, value := range operation.values() {
+				query.Set(key, value)
+			}
+			call := request{method: http.MethodDelete, path: operation.environment.path("/alert_overrides"), query: query}
 			return show(command.Context(), options, call, func(response api.AlertOverrideResponse) error {
 				return writeOverride(options, response)
 			})

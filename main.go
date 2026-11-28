@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
-	"unicode"
 
 	"github.com/verygoodsoftwarellc/flare-cli/internal/command"
 )
@@ -18,14 +16,8 @@ func main() {
 	}
 }
 
-// formatError keeps only visible characters, spaces, tabs and newlines:
-// errors often carry the server's own detail text, which must not drive
-// the terminal.
+// formatError makes the error safe for the terminal: errors often carry the
+// server's own detail text, which must not drive it.
 func formatError(name string, err error) string {
-	return strings.Map(func(char rune) rune {
-		if char == '\n' || char == '\t' || unicode.IsGraphic(char) {
-			return char
-		}
-		return -1
-	}, fmt.Sprintf("%s: %v", name, err))
+	return command.TerminalSafe(fmt.Sprintf("%s: %v", name, err))
 }

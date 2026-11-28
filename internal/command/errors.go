@@ -31,8 +31,7 @@ func newErrorsCommand(options *rootOptions) *cobra.Command {
 }
 
 func newErrorsListCommand(options *rootOptions) *cobra.Command {
-	var environmentID int64
-	var hours int
+	var scope scope
 	var state, sort, operation string
 	var page pageFlags
 	command := &cobra.Command{
@@ -44,25 +43,27 @@ func newErrorsListCommand(options *rootOptions) *cobra.Command {
 			"errors raised in one request or job, using a web target or job class from `metrics namespace` (e.g. " +
 			"UsersController#show or EventJob), ranked by count there, one page. Read one with `errors view`.",
 		RunE: func(command *cobra.Command, _ []string) error {
-			if err := errors.Join(requireEnvironment(environmentID), validHours(hours), oneOf("state", state, errorStates),
-				oneOf("sort", sort, errorSorts), maxLength("operation", operation), validLimit(page.limit, maxListLimit)); err != nil {
+			if err := errors.Join(scope.validate(false), oneOf("state", state, errorStates), oneOf("sort", sort, errorSorts),
+				maxLength("operation", operation), page.validate()); err != nil {
 				return err
 			}
 			if operation != "" && sort != "count" {
 				return errors.New("operation only sorts by count")
 			}
-			query := url.Values{"hours": {strconv.Itoa(hours)}, "state": {state}, "sort": {sort}}
+			query := scope.values()
+			query.Set("state", state)
+			query.Set("sort", sort)
 			if operation != "" {
 				query.Set("operation", operation)
 			}
 			page.apply(query)
-			return show(command.Context(), options, get(environmentPath(environmentID, "/errors"), query), func(response api.ErrorsResponse) error {
+			return show(command.Context(), options, get(scope.environmentPath("/errors"), query), func(response api.ErrorsResponse) error {
 				counts := make([]string, 0, len(errorStates))
 				for _, name := range errorStates {
 					counts = append(counts, fmt.Sprintf("%s %d", name, response.StateCounts[name]))
 				}
 				fmt.Fprintf(options.output, "%s: %s errors in the last %d hours, by %s (%s)\n\n",
-					printable(response.Environment.Name), response.State, response.Hours, response.Sort, strings.Join(counts, ", "))
+					response.Environment.Name, response.State, response.Hours, response.Sort, strings.Join(counts, ", "))
 				rows := make([][]string, 0, len(response.Errors))
 				for _, item := range response.Errors {
 					rows = append(rows, []string{fmt.Sprint(item.ID), fmt.Sprint(item.Count), item.ErrorClass,
@@ -73,11 +74,10 @@ func newErrorsListCommand(options *rootOptions) *cobra.Command {
 			})
 		},
 	}
-	command.Flags().Int64VarP(&environmentID, "environment", "e", 0, "environment ID (required)")
+	scope.bindFlags(command, "")
 	command.Flags().StringVar(&state, "state", "unresolved", "errors in state: "+strings.Join(errorStates, ", "))
 	command.Flags().StringVar(&sort, "sort", "count", "sort by "+strings.Join(errorSorts, ", "))
 	command.Flags().StringVar(&operation, "operation", "", "only errors raised in this request or job (e.g. UsersController#show, EventJob)")
-	command.Flags().IntVar(&hours, "hours", 24, "time window: "+joinInts(allowedHours))
 	page.bind(command, "errors")
 	return command
 }

@@ -1,8 +1,6 @@
 package command
 
 import (
-	"bytes"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -11,18 +9,6 @@ import (
 	"strings"
 	"testing"
 )
-
-// runAPI runs `api` with stdin, returning stdout, stderr and the error.
-func runAPI(t *testing.T, stdin string, args ...string) (string, string, error) {
-	t.Helper()
-	output, errors := &bytes.Buffer{}, &bytes.Buffer{}
-	root := newRootCommandWith(&rootOptions{name: "flare-cli", output: output, errors: errors, input: strings.NewReader(stdin)})
-	root.SetArgs(append([]string{"api"}, args...))
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
-	err := root.Execute()
-	return output.String(), errors.String(), err
-}
 
 func TestAPIBuildsTheRequest(t *testing.T) {
 	fake := newFakeFlare(t, nil)
@@ -67,7 +53,7 @@ func TestAPIBuildsTheRequest(t *testing.T) {
 			"/api/v1/environments/7/trace_rules", url.Values{"dry_run": {"true"}}, map[string]any{"capture": "errors"}},
 		{[]string{"-X", "POST", "trace_rules/3/stop"}, "", "POST", "/api/v1/trace_rules/3/stop", url.Values{}, nil},
 	} {
-		if _, stderr, err := runAPI(t, test.stdin, test.args...); err != nil {
+		if _, stderr, err := runCLIWithInput(t, test.stdin, append([]string{"api"}, test.args...)...); err != nil {
 			t.Errorf("%v: %v (stderr %q)", test.args, err, stderr)
 			continue
 		}
@@ -85,16 +71,11 @@ func TestAPIBuildsTheRequest(t *testing.T) {
 }
 
 func TestAPISendsTheTokenAndHeaders(t *testing.T) {
-	var got http.Header
 	fake := newFakeFlare(t, nil)
-	fake.Config.Handler = http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		got = request.Header.Clone()
-		_, _ = writer.Write([]byte(`{}`))
-	})
-	if _, _, err := runAPI(t, "", "organizations", "-H", "X-Trace: on", "-H", "Accept: text/plain"); err != nil {
+	if _, _, err := runCLI(t, "api", "organizations", "-H", "X-Trace: on", "-H", "Accept: text/plain"); err != nil {
 		t.Fatal(err)
 	}
-	if got.Get("Authorization") != "Bearer flare_pat_test" || got.Get("X-Trace") != "on" || got.Get("Accept") != "text/plain" {
+	if got := fake.last(t).header; got.Get("Authorization") != "Bearer flare_pat_test" || got.Get("X-Trace") != "on" || got.Get("Accept") != "text/plain" {
 		t.Fatalf("headers %v", got)
 	}
 }
@@ -103,7 +84,7 @@ func TestAPIPrintsTheBody(t *testing.T) {
 	fake := newFakeFlare(t, map[string]string{
 		"GET /api/v1/organizations": `{"organizations":[{"id":1,"name":"Acme","extra":1.50}]}`,
 	})
-	output, _, err := runAPI(t, "", "organizations")
+	output, _, err := runCLI(t, "api", "organizations")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,15 +93,12 @@ func TestAPIPrintsTheBody(t *testing.T) {
 		t.Fatalf("got:\n%s\nwant:\n%s", output, want)
 	}
 
-	fake.Config.Handler = http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-		writer.Header().Set("Content-Type", "text/plain")
-		_, _ = writer.Write([]byte("plain\x1b[31m text\nline two\n"))
-	})
-	output, _, err = runAPI(t, "", "organizations")
+	fake.respond = func(*http.Request) string { return "plain\x1b[31m text\r\nline\ttwo\n" }
+	output, _, err = runCLI(t, "api", "organizations")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if output != "plain[31m text\nline two\n" {
+	if output != "plain[31m text\nline\ttwo\n" {
 		t.Fatalf("non-JSON body %q", output)
 	}
 }
@@ -130,7 +108,7 @@ func TestAPIFailsOnNon2xxWithTheBodyOnStderr(t *testing.T) {
 		"PUT /api/v1/environments/7/alert_policy": `{"title":"Forbidden","status":403,"detail":"This token requires the alerts:write scope.","request_id":"r1"}`,
 	})
 	fake.status = http.StatusForbidden
-	output, stderr, err := runAPI(t, "", "-X", "PUT", "environments/7/alert_policy", "-F", "enabled=true")
+	output, stderr, err := runCLI(t, "api", "-X", "PUT", "environments/7/alert_policy", "-F", "enabled=true")
 	if err == nil || !strings.HasPrefix(err.Error(), "HTTP 403: This token requires the alerts:write scope. Replace FLARE_TOKEN") {
 		t.Fatalf("err = %v", err)
 	}
@@ -158,7 +136,7 @@ func TestAPIRefusesOtherHostsAndBadInput(t *testing.T) {
 		{[]string{"x", "-F", "a=@-", "-F", "b=@-"}, "stdin can be read only once"},
 		{[]string{"-X", "POST", "x", "--paginate"}, "--paginate works only with GET"},
 	} {
-		_, _, err := runAPI(t, "", test.args...)
+		_, _, err := runCLI(t, append([]string{"api"}, test.args...)...)
 		if err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%v: err = %v, want %q", test.args, err, test.want)
 		}
@@ -167,8 +145,25 @@ func TestAPIRefusesOtherHostsAndBadInput(t *testing.T) {
 		t.Fatalf("refused calls still reached a server: %+v", fake.requests)
 	}
 
+	// Input is checked before the token is looked up, so a bad call says
+	// what's wrong with it even when signed out.
+	t.Setenv("FLARE_TOKEN", "")
+	for _, test := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"api", "https://evil.example/api/v1/organizations"}, "api only calls"},
+		{[]string{"api", "x", "-F", "a=@/does/not/exist"}, "field a:"},
+		{[]string{"api", "x", "--input", "/does/not/exist"}, "no such file"},
+		{[]string{"api", "x", "--paginate", "-X", "PUT"}, "--paginate works only with GET"},
+		{[]string{"api", "x"}, "run `flare-cli auth login` or set FLARE_TOKEN"},
+	} {
+		assertRejected(t, test.args, test.want)
+	}
+	t.Setenv("FLARE_TOKEN", "flare_pat_test")
+
 	// The configured server's own absolute URL is fine.
-	if _, _, err := runAPI(t, "", fake.URL+"/api/v1/organizations?limit=1"); err != nil {
+	if _, _, err := runCLI(t, "api", fake.URL+"/api/v1/organizations?limit=1"); err != nil {
 		t.Fatal(err)
 	}
 	if sent := fake.last(t); sent.path != "/api/v1/organizations" || sent.query.Get("limit") != "1" {
@@ -178,18 +173,13 @@ func TestAPIRefusesOtherHostsAndBadInput(t *testing.T) {
 
 func TestAPIPaginatesWithTheNextCursor(t *testing.T) {
 	fake := newFakeFlare(t, nil)
-	fake.Config.Handler = http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		fake.mutex.Lock()
-		fake.requests = append(fake.requests, sentRequest{method: request.Method, path: request.URL.Path, query: request.URL.Query()})
-		fake.mutex.Unlock()
-		switch request.URL.Query().Get("cursor") {
-		case "":
-			_, _ = writer.Write([]byte(`{"environments":[{"id":1}],"pagination":{"next":"p2"}}`))
-		case "p2":
-			_, _ = writer.Write([]byte(`{"environments":[{"id":2}],"pagination":{"next":null}}`))
+	fake.respond = func(request *http.Request) string {
+		if request.URL.Query().Get("cursor") == "p2" {
+			return `{"environments":[{"id":2}],"pagination":{"next":null}}`
 		}
-	})
-	output, _, err := runAPI(t, "", "environments?project_id=3", "--paginate")
+		return `{"environments":[{"id":1}],"pagination":{"next":"p2"}}`
+	}
+	output, _, err := runCLI(t, "api", "environments?project_id=3", "--paginate")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,15 +192,13 @@ func TestAPIPaginatesWithTheNextCursor(t *testing.T) {
 
 	// Without --paginate it stops after one page.
 	fake.requests = nil
-	if _, _, err := runAPI(t, "", "environments"); err != nil || len(fake.requests) != 1 {
+	if _, _, err := runCLI(t, "api", "environments"); err != nil || len(fake.requests) != 1 {
 		t.Fatalf("err %v, %d requests", err, len(fake.requests))
 	}
 
 	// A server repeating a cursor doesn't loop forever.
-	fake.Config.Handler = http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-		_, _ = writer.Write([]byte(`{"pagination":{"next":"same"}}`))
-	})
-	if _, _, err := runAPI(t, "", "environments", "--paginate"); err == nil || !strings.Contains(err.Error(), "cursor repeated") {
+	fake.respond = func(*http.Request) string { return `{"pagination":{"next":"same"}}` }
+	if _, _, err := runCLI(t, "api", "environments", "--paginate"); err == nil || !strings.Contains(err.Error(), "cursor repeated") {
 		t.Fatalf("err = %v", err)
 	}
 }

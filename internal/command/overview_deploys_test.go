@@ -55,30 +55,37 @@ func TestOverviewListsDeploysLikeTheEnvironmentPage(t *testing.T) {
 	}
 }
 
-func TestTablesAndHeadingsDropInvisibleCharacters(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-		_, _ = writer.Write([]byte(`{"overviews":[{"environment":{"id":1,"project_id":1,"name":"Prod\u001b[2J\nuction"},
-			"changes":[{"id":1,"kind":"deploy","title":"Deploy","revision":"rel\t1\u001b[0m\u009b","previous_revision":null,"rollback":false,"occurred_at":"2026-11-20T12:00:00Z","finished_at":null,"rollout_seconds":null,"bucket":null}],
-			"namespaces":[{"namespace":"web","impact":100,"count":1,"sum":5,"avg":5,"error_rate":0,"operations":[{"operation":"Users\u001b[31m#index\u202e\u200b\u2028","impact":100,"count":1,"sum":5,"avg":5,"error_rate":0}]}]}]}`))
-	}))
-	defer server.Close()
-	t.Setenv("FLARE_TOKEN", "flare_pat_test")
-
-	output := &bytes.Buffer{}
-	options := &rootOptions{name: "flare-cli", apiURL: server.URL, output: output, errors: &bytes.Buffer{}}
-	command := newOverviewCommand(options, "overview")
-	command.SetArgs([]string{"-e", "1"})
-	if err := command.Execute(); err != nil {
+func TestOutputDropsInvisibleCharacters(t *testing.T) {
+	newFakeFlare(t, map[string]string{"GET /api/v1/overviews": `{"overviews":[{"environment":{"id":1,"project_id":1,"name":"Prod\u001b[2J\nuction"},
+		"changes":[{"id":1,"kind":"deploy","title":"Deploy","revision":"rel\t1\u001b[0m\u009b","previous_revision":null,"rollback":false,"occurred_at":"2026-11-20T12:00:00Z","finished_at":null,"rollout_seconds":null,"bucket":null}],
+		"namespaces":[{"namespace":"web","impact":100,"count":1,"sum":5,"avg":5,"error_rate":0,"operations":[{"operation":"Users\u001b[31m#index\u202e\u200b\u2028","impact":100,"count":1,"sum":5,"avg":5,"error_rate":0}]}]}]}`})
+	text, _, err := runCLI(t, "metrics", "overview", "-e", "1")
+	if err != nil {
 		t.Fatal(err)
 	}
-
-	text := output.String()
 	if strings.ContainsAny(text, "\x1b\t\u009b\u202e\u200b\u2028") {
 		t.Fatalf("control characters reached the output: %q", text)
 	}
-	for _, want := range []string{"\nProd[2Juction web: top operations by sum\n", "Users[31m#index", "\nProd[2Juction: deploys\n", "rel1[0m"} {
+	// Table cells lose newlines too, so the columns stay put; a heading keeps
+	// the newline, which only breaks its own line.
+	for _, want := range []string{"\nProd[2J\nuction web: top operations by sum\n", "Users[31m#index", "\nProd[2J\nuction: deploys\n", "rel1[0m",
+		"Prod[2Juction  web"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in %q", want, text)
 		}
+	}
+}
+
+func TestTerminalWriterKeepsCharactersSplitAcrossWrites(t *testing.T) {
+	output := &bytes.Buffer{}
+	writer := &terminalWriter{writer: output}
+	text := []byte("caf\u00e9 \u2028\x1b[0m\t\U0001F600\n")
+	for index := range text {
+		if _, err := writer.Write(text[index : index+1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := output.String(); got != "caf\u00e9 [0m\t\U0001F600\n" {
+		t.Fatalf("got %q", got)
 	}
 }

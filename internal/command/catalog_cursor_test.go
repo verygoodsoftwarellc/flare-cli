@@ -16,22 +16,9 @@ import (
 )
 
 func TestCatalogPaginationRejectsRepeatedCursors(t *testing.T) {
-	for _, catalog := range []struct {
-		name string
-		load func(context.Context, *api.Client) error
-	}{
-		{"organizations", func(ctx context.Context, c *api.Client) error { _, err := allOrganizations(ctx, c); return err }},
-		{"projects", func(ctx context.Context, c *api.Client) error {
-			_, err := allProjects(ctx, c, url.Values{"limit": {"100"}})
-			return err
-		}},
-		{"environments", func(ctx context.Context, c *api.Client) error {
-			_, err := allEnvironments(ctx, c, url.Values{"limit": {"100"}})
-			return err
-		}},
-	} {
+	for _, catalog := range []list{organizationsList, projectsList, environmentsList} {
 		for _, cursors := range [][]string{{"same", "same"}, {"one", "two", "one"}, {""}} {
-			t.Run(catalog.name+"/"+strings.Join(cursors, ","), func(t *testing.T) {
+			t.Run(catalog.key+"/"+strings.Join(cursors, ","), func(t *testing.T) {
 				requests := 0
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					requests++
@@ -39,10 +26,10 @@ func TestCatalogPaginationRejectsRepeatedCursors(t *testing.T) {
 						http.Error(w, "unexpected repeated request", http.StatusInternalServerError)
 						return
 					}
-					_ = json.NewEncoder(w).Encode(map[string]any{catalog.name: []any{}, "pagination": map[string]any{"next": cursors[requests-1]}})
+					_ = json.NewEncoder(w).Encode(map[string]any{catalog.key: []any{}, "pagination": map[string]any{"next": cursors[requests-1]}})
 				}))
 				defer server.Close()
-				err := catalog.load(context.Background(), api.New(server.URL, "flare_pat_test"))
+				_, err := allPages(context.Background(), api.New(server.URL, "flare_pat_test"), catalog, url.Values{"limit": {"100"}})
 				if err == nil || !strings.Contains(err.Error(), "pagination cursor repeated") {
 					t.Fatalf("expected pagination error, got %v after %d requests", err, requests)
 				}

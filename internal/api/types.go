@@ -343,14 +343,18 @@ type TraceResponse struct {
 	Spans     []Span       `json:"spans"`
 }
 
-// Estimate is how long until an active trace rule fills.
-type Estimate struct {
+// TextNote is any part of a response that says what it means in Text, such
+// as how long until an active trace rule fills.
+type TextNote struct {
 	Text string `json:"text"`
 }
 
-// TextNote is any part of a response that says what it means in Text.
-type TextNote struct {
-	Text string `json:"text"`
+// String is the note's text, or nothing when there is no note.
+func (note *TextNote) String() string {
+	if note == nil {
+		return ""
+	}
+	return note.Text
 }
 
 type TraceRule struct {
@@ -368,7 +372,7 @@ type TraceRule struct {
 	StartedBy          string    `json:"started_by"`
 	StartedAt          string    `json:"started_at"`
 	ExpiresAt          string    `json:"expires_at"`
-	Estimate           *Estimate `json:"estimate"`
+	Estimate           *TextNote `json:"estimate"`
 	// Result is started or already_active, from create.
 	Result string `json:"result"`
 }
@@ -398,7 +402,7 @@ type TracePick struct {
 	Target        string    `json:"target"`
 	Reason        string    `json:"reason"`
 	Keeps         string    `json:"keeps"`
-	Estimate      *Estimate `json:"estimate"`
+	Estimate      *TextNote `json:"estimate"`
 	Error         string    `json:"error"`
 	AlreadyActive *int64    `json:"already_active"`
 }
@@ -423,23 +427,26 @@ type StartTracingResponse struct {
 // Alert is one alert, shaped like an incident in a webhook body. Which of
 // the optional parts are present depends on its kind.
 type Alert struct {
-	ID            int64              `json:"id"`
-	Kind          string             `json:"kind"`
-	Severity      string             `json:"severity"`
-	State         string             `json:"state"`
-	Namespace     string             `json:"namespace"`
-	Service       string             `json:"service"`
-	Target        string             `json:"target"`
-	Operation     string             `json:"operation"`
-	StartedAt     string             `json:"started_at"`
-	ResolvedAt    *string            `json:"resolved_at"`
-	SloTarget     any                `json:"slo_target"`
-	BurnRate      map[string]any     `json:"burn_rate"`
-	FailureRate   map[string]float64 `json:"failure_rate"`
-	PriorCount    any                `json:"prior_count"`
-	WindowMinutes any                `json:"window_minutes"`
-	Change        *AlertChange       `json:"change"`
-	SuspectChange *AlertChange       `json:"suspect_change"`
+	ID         int64   `json:"id"`
+	Kind       string  `json:"kind"`
+	Severity   string  `json:"severity"`
+	State      string  `json:"state"`
+	Namespace  string  `json:"namespace"`
+	Service    string  `json:"service"`
+	Target     string  `json:"target"`
+	Operation  string  `json:"operation"`
+	StartedAt  string  `json:"started_at"`
+	ResolvedAt *string `json:"resolved_at"`
+	// SloTarget, BurnRate and FailureRate are set on burn alerts; the rates
+	// are keyed by window, such as 1h and 5m, null when a window had none.
+	SloTarget   *float64            `json:"slo_target"`
+	BurnRate    map[string]*float64 `json:"burn_rate"`
+	FailureRate map[string]*float64 `json:"failure_rate"`
+	// PriorCount and WindowMinutes are set on silence alerts.
+	PriorCount    *int64  `json:"prior_count"`
+	WindowMinutes int64   `json:"window_minutes"`
+	Change        *Change `json:"change"`
+	SuspectChange *Change `json:"suspect_change"`
 	Error         *struct {
 		ID         int64  `json:"id"`
 		ErrorClass string `json:"error_class"`
@@ -447,12 +454,6 @@ type Alert struct {
 		Location   string `json:"location"`
 	} `json:"error"`
 	URL string `json:"url"`
-}
-
-type AlertChange struct {
-	ID         int64  `json:"id"`
-	Revision   string `json:"revision"`
-	OccurredAt string `json:"occurred_at"`
 }
 
 type AlertsResponse struct {

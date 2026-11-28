@@ -15,7 +15,6 @@ import (
 
 // The server's allowed values for traces and trace rules.
 var (
-	traceNamespaces   = []string{"web", "job"}
 	traceCaptures     = []string{"slo_failures", "errors", "all_requests"}
 	traceRuleStatuses = []string{"active", "all"}
 )
@@ -26,26 +25,11 @@ const (
 	maxTraceFilters   = 5
 )
 
-// traceOperation is the namespace and target that name one web or job
-// operation; both or neither.
-type traceOperation struct {
-	namespace string
-	target    string
-}
-
-func (operation *traceOperation) bind(command *cobra.Command) {
-	command.Flags().StringVarP(&operation.namespace, "namespace", "n", "", "one operation's namespace: "+strings.Join(traceNamespaces, " or ")+" (with --target)")
-	command.Flags().StringVar(&operation.target, "target", "", "its Controller#action or job class, as metrics namespace lists it (with --namespace)")
-}
-
-func (operation traceOperation) validate() error {
-	if (operation.namespace == "") != (operation.target == "") {
-		return errors.New("namespace and target go together")
-	}
-	if operation.namespace == "" {
-		return nil
-	}
-	return errors.Join(oneOf("namespace", operation.namespace, traceNamespaces), maxLength("target", operation.target))
+// bindTraceOperation adds the optional --namespace and --target that narrow
+// traces to one operation; both or neither.
+func bindTraceOperation(command *cobra.Command, operation *operationFlags) {
+	operation.bind(command, "one operation's namespace: %s (with --target)",
+		"its Controller#action or job class, as metrics namespace lists it (with --namespace)")
 }
 
 func newTracesCommand(options *rootOptions) *cobra.Command {
@@ -55,8 +39,8 @@ func newTracesCommand(options *rootOptions) *cobra.Command {
 }
 
 func newTracesListCommand(options *rootOptions) *cobra.Command {
-	var environmentID int64
-	var operation traceOperation
+	var environment environmentFlag
+	var operation operationFlags
 	var page pageFlags
 	command := &cobra.Command{
 		Use:   "list",
@@ -66,7 +50,7 @@ func newTracesListCommand(options *rootOptions) *cobra.Command {
 			"normal request kept to compare, or blank when the rule kept every request. Narrow to one operation " +
 			"with --namespace and --target. Read one with `traces view`.",
 		RunE: func(command *cobra.Command, _ []string) error {
-			if err := errors.Join(requireEnvironment(environmentID), operation.validate(), validLimit(page.limit, maxListLimit)); err != nil {
+			if err := errors.Join(environment.validate(), operation.validate(true), page.validate()); err != nil {
 				return err
 			}
 			query := url.Values{}
@@ -75,14 +59,14 @@ func newTracesListCommand(options *rootOptions) *cobra.Command {
 				query.Set("target", operation.target)
 			}
 			page.apply(query)
-			return show(command.Context(), options, get(environmentPath(environmentID, "/traces"), query), func(response api.TracesResponse) error {
+			return show(command.Context(), options, get(environment.path("/traces"), query), func(response api.TracesResponse) error {
 				nextPageHint(options, "traces", response.Pagination.Next)
 				return writeTable(options.output, traceHeader, traceRows(response.Traces))
 			})
 		},
 	}
-	command.Flags().Int64VarP(&environmentID, "environment", "e", 0, "environment ID (required)")
-	operation.bind(command)
+	environment.bind(command)
+	bindTraceOperation(command, &operation)
 	page.bind(command, "traces")
 	return command
 }
@@ -110,10 +94,10 @@ func newTracesViewCommand(options *rootOptions) *cobra.Command {
 		RunE: func(command *cobra.Command, args []string) error {
 			return show(command.Context(), options, get(recordPath("traces", parseID(args), ""), nil), func(response api.TraceResponse) error {
 				trace := response.Trace
-				fmt.Fprintf(options.output, "%s: %s, %d spans, started %s\n", printable(trace.RootName), formatMilliseconds(trace.DurationMs),
+				fmt.Fprintf(options.output, "%s: %s, %d spans, started %s\n", trace.RootName, formatMilliseconds(trace.DurationMs),
 					trace.SpanCount, localTime(trace.StartedAt))
 				if !response.Available {
-					fmt.Fprintln(options.output, printable(response.Message))
+					fmt.Fprintln(options.output, response.Message)
 					return nil
 				}
 				fmt.Fprintln(options.output)
@@ -156,16 +140,12 @@ func newTraceRulesCommand(options *rootOptions) *cobra.Command {
 var traceRuleHeader = []string{"ID", "STATUS", "RULE", "CAPTURE", "CAPTURED", "EXPIRES", "ESTIMATE"}
 
 func traceRuleRow(rule api.TraceRule) []string {
-	estimate := ""
-	if rule.Estimate != nil {
-		estimate = rule.Estimate.Text
-	}
 	return []string{fmt.Sprint(rule.ID), rule.Status, rule.Name, rule.Capture, fmt.Sprintf("%d/%d", rule.CapturedCount, rule.RequestedCount),
-		localTime(rule.ExpiresAt), estimate}
+		localTime(rule.ExpiresAt), rule.Estimate.String()}
 }
 
 func newTraceRulesListCommand(options *rootOptions) *cobra.Command {
-	var environmentID int64
+	var environment environmentFlag
 	var status string
 	var limit int
 	command := &cobra.Command{
@@ -175,11 +155,11 @@ func newTraceRulesListCommand(options *rootOptions) *cobra.Command {
 			"expired), when it expires, and for active rules how long until it fills. --status active (default) " +
 			"lists only rules still capturing; all lists recent ones too. Read one with `trace-rules view`.",
 		RunE: func(command *cobra.Command, _ []string) error {
-			if err := errors.Join(requireEnvironment(environmentID), oneOf("status", status, traceRuleStatuses), validLimit(limit, maxListLimit)); err != nil {
+			if err := errors.Join(environment.validate(), oneOf("status", status, traceRuleStatuses), inRange("limit", limit, 1, maxListLimit)); err != nil {
 				return err
 			}
 			query := url.Values{"status": {status}, "limit": {strconv.Itoa(limit)}}
-			return show(command.Context(), options, get(environmentPath(environmentID, "/trace_rules"), query), func(response api.TraceRulesResponse) error {
+			return show(command.Context(), options, get(environment.path("/trace_rules"), query), func(response api.TraceRulesResponse) error {
 				rows := make([][]string, 0, len(response.TraceRules))
 				for _, rule := range response.TraceRules {
 					rows = append(rows, traceRuleRow(rule))
@@ -188,7 +168,7 @@ func newTraceRulesListCommand(options *rootOptions) *cobra.Command {
 			})
 		},
 	}
-	command.Flags().Int64VarP(&environmentID, "environment", "e", 0, "environment ID (required)")
+	environment.bind(command)
 	command.Flags().StringVar(&status, "status", "active", "rules to list: active or all")
 	command.Flags().IntVar(&limit, "limit", defaultListLimit, fmt.Sprintf("rules to list (1-%d)", maxListLimit))
 	return command
@@ -211,18 +191,9 @@ func newTraceRulesViewCommand(options *rootOptions) *cobra.Command {
 }
 
 func writeTraceRule(options *rootOptions, rule api.TraceRuleDetail) error {
-	estimate, headline, health, fixCheck := "", "", "", ""
-	if rule.Estimate != nil {
-		estimate = rule.Estimate.Text
-	}
+	headline := ""
 	if rule.Analysis != nil && rule.Analysis.Summary != nil {
 		headline = rule.Analysis.Summary.Headline
-	}
-	if rule.Health != nil {
-		health = rule.Health.Text
-	}
-	if rule.FixCheck != nil {
-		fixCheck = rule.FixCheck.Text
 	}
 	if err := writeFields(options.output, [][2]string{
 		{"Rule", fmt.Sprintf("%d %s", rule.ID, rule.Name)},
@@ -233,11 +204,11 @@ func writeTraceRule(options *rootOptions, rule api.TraceRuleDetail) error {
 		{"Captured", fmt.Sprintf("%d of %d (%d baseline)", rule.CapturedCount, rule.RequestedCount, rule.BaselineCount)},
 		{"Started", strings.TrimSpace(localTime(rule.StartedAt) + " by " + rule.StartedBy)},
 		{"Expires", localTime(rule.ExpiresAt)},
-		{"Estimate", estimate},
+		{"Estimate", rule.Estimate.String()},
 		{"Reason", rule.Reason},
 		{"Analysis", headline},
-		{"Health", health},
-		{"Fix check", fixCheck},
+		{"Health", rule.Health.String()},
+		{"Fix check", rule.FixCheck.String()},
 	}); err != nil {
 		return err
 	}
@@ -249,8 +220,8 @@ func writeTraceRule(options *rootOptions, rule api.TraceRuleDetail) error {
 }
 
 func newTraceRulesCreateCommand(options *rootOptions) *cobra.Command {
-	var environmentID int64
-	var operation traceOperation
+	var environment environmentFlag
+	var operation operationFlags
 	var capture, filters string
 	var count int
 	var dryRun bool
@@ -269,11 +240,9 @@ func newTraceRulesCreateCommand(options *rootOptions) *cobra.Command {
 			"--dry-run says what it would start, with estimates, and starts nothing. An operation already being " +
 			"traced returns its existing rule. Needs the traces:write scope.",
 		RunE: func(command *cobra.Command, _ []string) error {
-			if err := errors.Join(requireEnvironment(environmentID), operation.validate(), oneOf("capture", capture, traceCaptures)); err != nil {
+			if err := errors.Join(environment.validate(), operation.validate(true), oneOf("capture", capture, traceCaptures),
+				inRange("count", count, 1, maxTraceCount)); err != nil {
 				return err
-			}
-			if count < 1 || count > maxTraceCount {
-				return fmt.Errorf("count must be a whole number from 1 to %d", maxTraceCount)
 			}
 			body := map[string]any{"capture": capture, "count": count}
 			if operation.namespace != "" {
@@ -292,14 +261,14 @@ func newTraceRulesCreateCommand(options *rootOptions) *cobra.Command {
 			if dryRun {
 				body["dry_run"] = true
 			}
-			call := request{method: http.MethodPost, path: environmentPath(environmentID, "/trace_rules"), body: body}
+			call := request{method: http.MethodPost, path: environment.path("/trace_rules"), body: body}
 			return show(command.Context(), options, call, func(response api.StartTracingResponse) error {
 				return writeStartTracing(options, response)
 			})
 		},
 	}
-	command.Flags().Int64VarP(&environmentID, "environment", "e", 0, "environment ID (required)")
-	operation.bind(command)
+	environment.bind(command)
+	bindTraceOperation(command, &operation)
 	command.Flags().StringVar(&capture, "capture", "slo_failures", "what to keep: "+strings.Join(traceCaptures, ", "))
 	command.Flags().IntVar(&count, "count", defaultTraceCount, fmt.Sprintf("traces to keep (1-%d)", maxTraceCount))
 	command.Flags().StringVar(&filters, "filters", "", "JSON array of filters narrowing what's kept (see above)")
@@ -309,7 +278,7 @@ func newTraceRulesCreateCommand(options *rootOptions) *cobra.Command {
 
 func writeStartTracing(options *rootOptions, response api.StartTracingResponse) error {
 	if response.DryRun {
-		fmt.Fprintf(options.output, "%s: dry run, nothing started\n\n", printable(response.Environment.Name))
+		fmt.Fprintf(options.output, "%s: dry run, nothing started\n\n", response.Environment.Name)
 		rows := make([][]string, 0, len(response.WouldStart))
 		for _, pick := range response.WouldStart {
 			outcome := pick.Keeps
@@ -319,11 +288,7 @@ func writeStartTracing(options *rootOptions, response api.StartTracingResponse) 
 			case pick.AlreadyActive != nil:
 				outcome = fmt.Sprintf("already active as rule %d", *pick.AlreadyActive)
 			}
-			estimate := ""
-			if pick.Estimate != nil {
-				estimate = pick.Estimate.Text
-			}
-			rows = append(rows, []string{pick.Namespace, pick.Target, outcome, estimate, pick.Reason})
+			rows = append(rows, []string{pick.Namespace, pick.Target, outcome, pick.Estimate.String(), pick.Reason})
 		}
 		if err := writeTable(options.output, []string{"NAMESPACE", "TARGET", "WOULD", "ESTIMATE", "REASON"}, rows); err != nil {
 			return err
@@ -338,13 +303,13 @@ func writeStartTracing(options *rootOptions, response api.StartTracingResponse) 
 		}
 	}
 	for _, line := range response.Errors {
-		fmt.Fprintln(options.output, printable(line))
+		fmt.Fprintln(options.output, line)
 	}
 	if response.Message != "" {
-		fmt.Fprintln(options.output, printable(response.Message))
+		fmt.Fprintln(options.output, response.Message)
 	}
 	if response.Suggestion != nil && response.Suggestion.Message != "" {
-		fmt.Fprintln(options.output, printable(response.Suggestion.Message))
+		fmt.Fprintln(options.output, response.Suggestion.Message)
 	}
 	return nil
 }
@@ -360,8 +325,8 @@ func newTraceRulesExtendCommand(options *rootOptions) *cobra.Command {
 		RunE: func(command *cobra.Command, args []string) error {
 			body := map[string]any{}
 			if command.Flags().Changed("count") {
-				if count < 1 || count > maxTraceCount {
-					return fmt.Errorf("count must be a whole number from 1 to %d", maxTraceCount)
+				if err := inRange("count", count, 1, maxTraceCount); err != nil {
+					return err
 				}
 				body["count"] = count
 			}

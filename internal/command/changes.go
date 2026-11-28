@@ -2,8 +2,6 @@ package command
 
 import (
 	"fmt"
-	"net/url"
-	"strconv"
 
 	"github.com/spf13/cobra"
 	"github.com/verygoodsoftwarellc/flare-cli/internal/api"
@@ -11,8 +9,7 @@ import (
 
 func newChangesCommand(options *rootOptions) *cobra.Command {
 	parent := &cobra.Command{Use: "changes", Aliases: []string{"deploys"}, Short: "List deploys"}
-	var environmentID int64
-	var hours int
+	var scope scope
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "List an environment's deploys in a window, newest first",
@@ -21,25 +18,20 @@ func newChangesCommand(options *rootOptions) *cobra.Command {
 			"With --json each also has bucket: the start of the series bucket it began in, so it lines up with " +
 			"`metrics series` and `metrics query` buckets for the same --hours.",
 		RunE: func(command *cobra.Command, _ []string) error {
-			if err := requireEnvironment(environmentID); err != nil {
+			if err := scope.validate(false); err != nil {
 				return err
 			}
-			if err := validHours(hours); err != nil {
-				return err
-			}
-			query := url.Values{"hours": {strconv.Itoa(hours)}}
-			return show(command.Context(), options, get(environmentPath(environmentID, "/changes"), query), func(response api.ChangesResponse) error {
-				fmt.Fprintf(options.output, "%s: %d deploys in the last %d hours\n", printable(response.Environment.Name), len(response.Changes), response.Hours)
+			return show(command.Context(), options, get(scope.environmentPath("/changes"), scope.values()), func(response api.ChangesResponse) error {
+				fmt.Fprintf(options.output, "%s: %d deploys in the last %d hours\n", response.Environment.Name, len(response.Changes), response.Hours)
 				if len(response.Changes) == 0 {
 					return nil
 				}
 				fmt.Fprintln(options.output)
-				return writeTable(options.output, []string{"TIME", "REVISION", "ROLLOUT"}, deployRows(response.Changes))
+				return writeTable(options.output, deployHeader, deployRows(response.Changes))
 			})
 		},
 	}
-	list.Flags().Int64VarP(&environmentID, "environment", "e", 0, "environment ID (required)")
-	list.Flags().IntVar(&hours, "hours", 24, "time window: "+joinInts(allowedHours))
+	scope.bindFlags(list, "")
 	parent.AddCommand(list)
 	return parent
 }

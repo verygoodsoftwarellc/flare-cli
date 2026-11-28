@@ -11,7 +11,7 @@ func newIntegrationsCommand(options *rootOptions) *cobra.Command {
 	// Hidden like alerts: Flare serves integrations only to organizations with
 	// alerts turned on, and alerts stay out of public docs until launch.
 	parent := &cobra.Command{Use: "integrations", Short: "See where alerts go", Hidden: true}
-	var environmentID int64
+	var environment environmentFlag
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "List an environment's Slack channels and webhooks for alerts",
@@ -20,10 +20,10 @@ func newIntegrationsCommand(options *rootOptions) *cobra.Command {
 			"repeated failures) and which alerts it gets (urgent, heads_up). URLs and secrets are never shown; add and " +
 			"edit integrations in Flare. Needs permission to manage the project's environments.",
 		RunE: func(command *cobra.Command, _ []string) error {
-			if err := requireEnvironment(environmentID); err != nil {
+			if err := environment.validate(); err != nil {
 				return err
 			}
-			return show(command.Context(), options, get(environmentPath(environmentID, "/integrations"), nil), func(response api.IntegrationsResponse) error {
+			return show(command.Context(), options, get(environment.path("/integrations"), nil), func(response api.IntegrationsResponse) error {
 				rows := make([][]string, 0, len(response.Integrations))
 				for _, integration := range response.Integrations {
 					rows = append(rows, []string{fmt.Sprint(integration.ID), integration.Kind, orDash(integration.Name), integration.State,
@@ -33,7 +33,7 @@ func newIntegrationsCommand(options *rootOptions) *cobra.Command {
 			})
 		},
 	}
-	list.Flags().Int64VarP(&environmentID, "environment", "e", 0, "environment ID (required)")
+	environment.bind(list)
 	parent.AddCommand(list)
 	return parent
 }

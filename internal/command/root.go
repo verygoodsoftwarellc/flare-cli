@@ -13,6 +13,7 @@ import (
 	"text/tabwriter"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"github.com/verygoodsoftwarellc/flare-cli/internal/api"
@@ -40,8 +41,11 @@ func newRootCommand(name string) *cobra.Command {
 }
 
 // newRootCommandWith builds the command tree around options, whose flag
-// fields the root's persistent flags then set.
+// fields the root's persistent flags then set. Everything the commands print
+// goes through a terminalWriter, since most of it is text the server sent.
 func newRootCommandWith(options *rootOptions) *cobra.Command {
+	options.output = &terminalWriter{writer: options.output}
+	options.errors = &terminalWriter{writer: options.errors}
 	command := &cobra.Command{
 		Use:           options.name,
 		Short:         "Inspect application performance in Flare",
@@ -113,6 +117,11 @@ func (options *rootOptions) client() (*api.Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	return options.clientFor(settings)
+}
+
+// clientFor reads the token for settings' server from the credential store.
+func (options *rootOptions) clientFor(settings *config.Config) (*api.Client, error) {
 	token, err := settings.TokenValue()
 	if err != nil {
 		return nil, options.authenticationError(err)
@@ -293,14 +302,18 @@ func newOrganizationCommand(options *rootOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := allOrganizations(command.Context(), client)
+			items, err := allPages(command.Context(), client, organizationsList, url.Values{"limit": {"100"}})
 			if err != nil {
 				return err
 			}
 			if options.json {
-				return writeJSON(options.output, response)
+				return writeListJSON(options.output, organizationsList, items)
 			}
-			return writeTable(options.output, []string{"ID", "NAME"}, organizationRows(response.Organizations))
+			organizations, err := decodeItems[api.Organization](items)
+			if err != nil {
+				return err
+			}
+			return writeTable(options.output, []string{"ID", "NAME"}, organizationRows(organizations))
 		},
 	})
 	return parent
@@ -319,18 +332,22 @@ func newProjectCommand(options *rootOptions) *cobra.Command {
 			}
 			query := url.Values{"limit": {"100"}}
 			api.AddInt(query, "organization_id", organizationID)
-			response, err := allProjects(command.Context(), client, query)
+			items, err := allPages(command.Context(), client, projectsList, query)
 			if err != nil {
 				return err
 			}
 			if options.json {
-				return writeJSON(options.output, response)
+				return writeListJSON(options.output, projectsList, items)
 			}
-			organizations, err := allOrganizations(command.Context(), client)
+			projects, err := decodeItems[api.Project](items)
 			if err != nil {
 				return err
 			}
-			return writeTable(options.output, []string{"ID", "NAME", "ORGANIZATION"}, projectRows(response.Projects, organizations.Organizations))
+			organizations, err := listAll[api.Organization](command.Context(), client, organizationsList, url.Values{"limit": {"100"}})
+			if err != nil {
+				return err
+			}
+			return writeTable(options.output, []string{"ID", "NAME", "ORGANIZATION"}, projectRows(projects, organizations))
 		},
 	}
 	list.Flags().Int64Var(&organizationID, "org", 0, "filter by organization ID")
@@ -351,33 +368,31 @@ func newEnvironmentCommand(options *rootOptions) *cobra.Command {
 			}
 			query := url.Values{"limit": {"100"}}
 			api.AddInt(query, "project_id", projectID)
-			response, err := allEnvironments(command.Context(), client, query)
+			items, err := allPages(command.Context(), client, environmentsList, query)
 			if err != nil {
 				return err
 			}
 			if options.json {
-				return writeJSON(options.output, response)
+				return writeListJSON(options.output, environmentsList, items)
 			}
-			projects, err := allProjects(command.Context(), client, url.Values{"limit": {"100"}})
+			environments, err := decodeItems[api.Environment](items)
 			if err != nil {
 				return err
 			}
-			organizations, err := allOrganizations(command.Context(), client)
+			projects, err := listAll[api.Project](command.Context(), client, projectsList, url.Values{"limit": {"100"}})
 			if err != nil {
 				return err
 			}
-			return writeTable(options.output, []string{"ID", "NAME", "PROJECT", "ORGANIZATION"}, environmentRows(response.Environments, projects.Projects, organizations.Organizations))
+			organizations, err := listAll[api.Organization](command.Context(), client, organizationsList, url.Values{"limit": {"100"}})
+			if err != nil {
+				return err
+			}
+			return writeTable(options.output, []string{"ID", "NAME", "PROJECT", "ORGANIZATION"}, environmentRows(environments, projects, organizations))
 		},
 	}
 	list.Flags().Int64Var(&projectID, "project", 0, "filter by project ID")
 	parent.AddCommand(list, newOverviewCommand(options, "overviews"))
 	return parent
-}
-
-func writeJSON(writer io.Writer, value any) error {
-	encoder := json.NewEncoder(writer)
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(value)
 }
 
 func writeTable(writer io.Writer, header []string, rows [][]string) error {
@@ -397,18 +412,53 @@ func joinCells(cells []string) string {
 	return strings.Join(printed, "\t")
 }
 
-// printable keeps only visible characters and spaces from text the server
-// sent. Tabs, newlines, escape sequences, line separators and invisible
-// formatting characters (such as text direction overrides) are dropped, so a
-// stray one in a name can't shift a table's columns or change how the
-// terminal shows the rest of the output.
+// printable keeps only visible characters and spaces, for a table cell or a
+// key/value column, where a tab or newline in a name would shift the columns.
 func printable(text string) string {
+	return visible(text, false)
+}
+
+// TerminalSafe keeps visible characters, spaces, tabs and newlines. Escape
+// sequences, other control characters, line separators and invisible
+// formatting characters (such as text direction overrides) are dropped, so
+// text the server sent can't change how the terminal shows what follows.
+func TerminalSafe(text string) string {
+	return visible(text, true)
+}
+
+func visible(text string, keepLayout bool) string {
 	return strings.Map(func(char rune) rune {
-		if !unicode.IsGraphic(char) {
-			return -1
+		if unicode.IsGraphic(char) || keepLayout && (char == '\n' || char == '\t') {
+			return char
 		}
-		return char
+		return -1
 	}, text)
+}
+
+// terminalWriter passes on what TerminalSafe keeps. A character split across
+// writes is held until the rest of it arrives.
+type terminalWriter struct {
+	writer  io.Writer
+	partial []byte
+}
+
+func (terminal *terminalWriter) Write(data []byte) (int, error) {
+	text := append(terminal.partial, data...)
+	complete := len(text)
+	for start := len(text) - 1; start >= 0 && start >= len(text)-utf8.UTFMax; start-- {
+		if utf8.RuneStart(text[start]) {
+			if !utf8.FullRune(text[start:]) {
+				complete = start
+			}
+			break
+		}
+	}
+	safe := TerminalSafe(string(text[:complete]))
+	terminal.partial = append([]byte(nil), text[complete:]...)
+	if _, err := io.WriteString(terminal.writer, safe); err != nil {
+		return 0, err
+	}
+	return len(data), nil
 }
 
 func organizationRows(organizations []api.Organization) [][]string {
@@ -463,62 +513,89 @@ func nameOrID(name string, id int64) string {
 	return fmt.Sprint(id)
 }
 
-func allOrganizations(ctx context.Context, client *api.Client) (api.OrganizationsResponse, error) {
-	response := api.OrganizationsResponse{Organizations: []api.Organization{}}
-	query := url.Values{"limit": {"100"}}
-	seen := map[string]bool{query.Get("cursor"): true}
-	for {
-		var page api.OrganizationsResponse
-		if err := client.Get(ctx, "/api/v1/organizations", query, &page); err != nil {
-			return response, err
-		}
-		response.Organizations = append(response.Organizations, page.Organizations...)
-		if page.Pagination.Next == nil {
-			break
-		}
-		if err := advanceCatalogCursor(query, *page.Pagination.Next, seen); err != nil {
-			return response, err
-		}
-	}
-	return response, nil
+// A list is one of the catalogs people pick ids from, fetched whole: its
+// endpoint and the key its items come under.
+type list struct {
+	path string
+	key  string
 }
 
-func allProjects(ctx context.Context, client *api.Client, query url.Values) (api.ProjectsResponse, error) {
-	response := api.ProjectsResponse{Projects: []api.Project{}}
+var (
+	organizationsList = list{"/api/v1/organizations", "organizations"}
+	projectsList      = list{"/api/v1/projects", "projects"}
+	environmentsList  = list{"/api/v1/environments", "environments"}
+)
+
+// allPages follows the list's pages and returns every item as sent.
+func allPages(ctx context.Context, client *api.Client, catalog list, query url.Values) ([]json.RawMessage, error) {
+	items := []json.RawMessage{}
 	seen := map[string]bool{query.Get("cursor"): true}
 	for {
-		var page api.ProjectsResponse
-		if err := client.Get(ctx, "/api/v1/projects", query, &page); err != nil {
-			return response, err
+		var page map[string]json.RawMessage
+		if err := client.Get(ctx, catalog.path, query, &page); err != nil {
+			return nil, err
 		}
-		response.Projects = append(response.Projects, page.Projects...)
-		if page.Pagination.Next == nil {
-			break
+		var pageItems []json.RawMessage
+		var pagination api.Pagination
+		if err := decodePart(page, catalog.key, &pageItems); err != nil {
+			return nil, err
 		}
-		if err := advanceCatalogCursor(query, *page.Pagination.Next, seen); err != nil {
-			return response, err
+		if err := decodePart(page, "pagination", &pagination); err != nil {
+			return nil, err
+		}
+		items = append(items, pageItems...)
+		if pagination.Next == nil {
+			return items, nil
+		}
+		if err := advanceCatalogCursor(query, *pagination.Next, seen); err != nil {
+			return nil, err
 		}
 	}
-	return response, nil
 }
 
-func allEnvironments(ctx context.Context, client *api.Client, query url.Values) (api.EnvironmentsResponse, error) {
-	response := api.EnvironmentsResponse{Environments: []api.Environment{}}
-	seen := map[string]bool{query.Get("cursor"): true}
-	for {
-		var page api.EnvironmentsResponse
-		if err := client.Get(ctx, "/api/v1/environments", query, &page); err != nil {
-			return response, err
-		}
-		response.Environments = append(response.Environments, page.Environments...)
-		if page.Pagination.Next == nil {
-			break
-		}
-		if err := advanceCatalogCursor(query, *page.Pagination.Next, seen); err != nil {
-			return response, err
+// decodePart decodes one key of a response, when it's there.
+func decodePart(response map[string]json.RawMessage, key string, value any) error {
+	part, found := response[key]
+	if !found {
+		return nil
+	}
+	if err := json.Unmarshal(part, value); err != nil {
+		return fmt.Errorf("decode Flare response: %w", err)
+	}
+	return nil
+}
+
+func listAll[T any](ctx context.Context, client *api.Client, catalog list, query url.Values) ([]T, error) {
+	items, err := allPages(ctx, client, catalog, query)
+	if err != nil {
+		return nil, err
+	}
+	return decodeItems[T](items)
+}
+
+func decodeItems[T any](items []json.RawMessage) ([]T, error) {
+	decoded := make([]T, len(items))
+	for index, item := range items {
+		if err := json.Unmarshal(item, &decoded[index]); err != nil {
+			return nil, fmt.Errorf("decode Flare response: %w", err)
 		}
 	}
-	return response, nil
+	return decoded, nil
+}
+
+// writeListJSON prints every page's items as one list, each item as sent,
+// with the list's key first and an empty pagination after it.
+func writeListJSON(writer io.Writer, catalog list, items []json.RawMessage) error {
+	key, err := json.Marshal(catalog.key)
+	if err != nil {
+		return err
+	}
+	list, err := json.Marshal(items)
+	if err != nil {
+		return err
+	}
+	body := fmt.Sprintf(`{%s:%s,"pagination":{"next":null,"previous":null}}`, key, list)
+	return writeRawJSON(writer, []byte(body))
 }
 
 func advanceCatalogCursor(query url.Values, next string, seen map[string]bool) error {

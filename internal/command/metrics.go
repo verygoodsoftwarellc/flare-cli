@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"github.com/verygoodsoftwarellc/flare-cli/internal/api"
@@ -30,6 +29,7 @@ const (
 	maxSeriesLimit  = 25
 
 	maxOverviewEnvironments = 25
+	defaultNamespaceLimit   = 25
 
 	windowHelp    = "Windows of 1 or 6 hours use minute buckets, 24 to 168 hours use hour buckets, and 672 hours uses day buckets; hours 1 is a rolling 60 minute window ending now."
 	seriesHelp    = "Every series is {count, sum, error_count} arrays aligned to the response's buckets array (per-bucket avg = sum/count); data_through is the latest bucket with data."
@@ -47,15 +47,17 @@ func joinInts(values []int) string {
 	return strings.Join(parts, ", ")
 }
 
-// scope is the environment, namespace, and window every metrics call takes.
+// scope is the environment, window, and for metrics the namespace, that a
+// call about one environment over time takes.
 type scope struct {
-	EnvironmentID int64
-	Namespace     string
-	Hours         int
+	environment environmentFlag
+	Namespace   string
+	Hours       int
 }
 
+// bindFlags adds -e and --hours, and --namespace when namespaceHelp is set.
 func (s *scope) bindFlags(command *cobra.Command, namespaceHelp string) {
-	command.Flags().Int64VarP(&s.EnvironmentID, "environment", "e", 0, "environment ID")
+	s.environment.bind(command)
 	if namespaceHelp != "" {
 		command.Flags().StringVarP(&s.Namespace, "namespace", "n", "", namespaceHelp)
 	}
@@ -63,19 +65,14 @@ func (s *scope) bindFlags(command *cobra.Command, namespaceHelp string) {
 }
 
 func (s scope) validate(namespaceRequired bool) error {
-	if s.EnvironmentID <= 0 {
-		return errors.New("environment is required")
+	var namespace error
+	switch {
+	case s.Namespace != "":
+		namespace = oneOf("namespace", s.Namespace, namespaces)
+	case namespaceRequired:
+		namespace = required("namespace", s.Namespace)
 	}
-	if namespaceRequired && s.Namespace == "" {
-		return errors.New("namespace is required")
-	}
-	if s.Namespace != "" && !slices.Contains(namespaces, s.Namespace) {
-		return fmt.Errorf("namespace must be one of %s", strings.Join(namespaces, ", "))
-	}
-	if !slices.Contains(allowedHours, s.Hours) {
-		return fmt.Errorf("hours must be one of %s", joinInts(allowedHours))
-	}
-	return nil
+	return errors.Join(s.environment.validate(), namespace, validHours(s.Hours))
 }
 
 // values are the scope's query parameters. The environment, and the namespace
@@ -86,7 +83,7 @@ func (s scope) values() url.Values {
 
 // environmentPath is an endpoint under the scope's environment.
 func (s scope) environmentPath(endpoint string) string {
-	return "/api/v1/environments/" + strconv.FormatInt(s.EnvironmentID, 10) + endpoint
+	return s.environment.path(endpoint)
 }
 
 // namespacePath is an endpoint under the scope's namespace.
@@ -108,12 +105,7 @@ func (s *selector) bindFlags(command *cobra.Command) {
 }
 
 func (s selector) validate() error {
-	for name, value := range map[string]string{"service": s.Service, "target": s.Target, "operation": s.Operation} {
-		if utf8.RuneCountInString(value) > maxFilterLength {
-			return fmt.Errorf("%s accepts at most %d characters", name, maxFilterLength)
-		}
-	}
-	return nil
+	return errors.Join(maxLength("service", s.Service), maxLength("target", s.Target), maxLength("operation", s.Operation))
 }
 
 func (s selector) apply(query url.Values) {
@@ -141,6 +133,7 @@ func selectorValue(s api.Selector, dimension string) string {
 // --- table rendering shared by every metrics command ---
 
 var (
+	deployHeader    = []string{"TIME", "REVISION", "ROLLOUT"}
 	statsHeader     = []string{"COUNT", "SUM", "AVG", "ERROR"}
 	operationHeader = append(append([]string{"OPERATION"}, statsHeader...), "IMPACT")
 )
@@ -299,7 +292,7 @@ func newOverviewCommand(options *rootOptions, use string) *cobra.Command {
 			if len(environmentIDs) > maxOverviewEnvironments {
 				return fmt.Errorf("at most %d environments at once", maxOverviewEnvironments)
 			}
-			if err := errors.Join(validHours(hours), oneOf("sort", sort, sorts), validLimit(limit, maxSeriesLimit)); err != nil {
+			if err := errors.Join(validHours(hours), oneOf("sort", sort, sorts), inRange("limit", limit, 1, maxSeriesLimit)); err != nil {
 				return err
 			}
 			ids := make([]string, len(environmentIDs))
@@ -339,7 +332,7 @@ func writeOverviews(options *rootOptions, response api.OverviewsResponse, sort s
 			if len(namespace.Operations) == 0 {
 				continue
 			}
-			fmt.Fprintf(options.output, "\n%s %s: top operations by %s\n", printable(overview.Environment.Name), printable(namespace.Namespace), sort)
+			fmt.Fprintf(options.output, "\n%s %s: top operations by %s\n", overview.Environment.Name, namespace.Namespace, sort)
 			if err := writeTable(options.output, operationHeader, metricRows(namespace.Operations)); err != nil {
 				return err
 			}
@@ -349,8 +342,8 @@ func writeOverviews(options *rootOptions, response api.OverviewsResponse, sort s
 		if len(overview.Changes) == 0 {
 			continue
 		}
-		fmt.Fprintf(options.output, "\n%s: deploys\n", printable(overview.Environment.Name))
-		if err := writeTable(options.output, []string{"TIME", "REVISION", "ROLLOUT"}, deployRows(overview.Changes)); err != nil {
+		fmt.Fprintf(options.output, "\n%s: deploys\n", overview.Environment.Name)
+		if err := writeTable(options.output, deployHeader, deployRows(overview.Changes)); err != nil {
 			return err
 		}
 	}
@@ -359,23 +352,20 @@ func writeOverviews(options *rootOptions, response api.OverviewsResponse, sort s
 
 func newNamespaceCommand(options *rootOptions) *cobra.Command {
 	var scope scope
-	var limit int
-	var sort, direction, search, cursor string
+	var page pageFlags
+	var sort, direction, search string
 	command := &cobra.Command{
 		Use:   "namespace",
 		Short: "List operations in a namespace",
 		RunE: func(command *cobra.Command, _ []string) error {
-			if err := scope.validate(true); err != nil {
+			if err := errors.Join(scope.validate(true), page.validate()); err != nil {
 				return err
 			}
 			query := scope.values()
 			query.Set("sort", sort)
 			query.Set("direction", direction)
-			query.Set("limit", strconv.Itoa(limit))
 			query.Set("q", search)
-			if cursor != "" {
-				query.Set("cursor", cursor)
-			}
+			page.apply(query)
 			return show(command.Context(), options, get(scope.namespacePath("/operations"), query), func(response api.NamespaceResponse) error {
 				nextPageHint(options, "operations", response.Pagination.Next)
 				return writeTable(options.output, operationHeader, metricRows(response.Operations))
@@ -386,8 +376,7 @@ func newNamespaceCommand(options *rootOptions) *cobra.Command {
 	command.Flags().StringVar(&sort, "sort", "sum", "sort field: "+strings.Join(sorts, ", "))
 	command.Flags().StringVar(&direction, "direction", "desc", "asc or desc")
 	command.Flags().StringVar(&search, "search", "", "filter operations")
-	command.Flags().IntVar(&limit, "limit", 25, "maximum operations")
-	command.Flags().StringVar(&cursor, "cursor", "", "next page, from a previous run with the same flags (pagination.next with --json)")
+	page.bindLimits(command, "operations", defaultNamespaceLimit, maxListLimit)
 	return command
 }
 
@@ -408,7 +397,7 @@ func newNamespaceOverviewCommand(options *rootOptions) *cobra.Command {
 			query.Set("limit", strconv.Itoa(limit))
 			return show(command.Context(), options, get(scope.namespacePath(""), query), func(response api.NamespaceOverviewResponse) error {
 				fmt.Fprintf(options.output, "%s %s: %s, %s of environment time (%d %s buckets, %s)\n\n",
-					printable(response.Environment.Name), printable(response.Namespace), statsSummary(response.Stats), impactCell(response.Stats.Impact),
+					response.Environment.Name, response.Namespace, statsSummary(response.Stats), impactCell(response.Stats.Impact),
 					len(response.Buckets), response.Bucket, dataThrough(response.DataThrough, response.Bucket))
 				fmt.Fprintln(options.output, "Top by sum")
 				if err := writeTable(options.output, operationHeader, rankedRows(response.TopBySum)); err != nil {
@@ -444,7 +433,7 @@ func newSeriesCommand(options *rootOptions) *cobra.Command {
 					return err
 				}
 				fmt.Fprintf(options.output, "%s %s: %s (%d %s buckets, %s)\n\n",
-					printable(response.Environment.Name), printable(response.Namespace), statsSummary(response.Stats),
+					response.Environment.Name, response.Namespace, statsSummary(response.Stats),
 					len(response.Buckets), response.Bucket, dataThrough(response.DataThrough, response.Bucket))
 				return writeTable(options.output, append([]string{"TIME"}, statsHeader...), rows)
 			})
@@ -510,7 +499,7 @@ func newQueryCommand(options *rootOptions) *cobra.Command {
 
 func writeQuery(options *rootOptions, response api.QueryResponse) error {
 	fmt.Fprintf(options.output, "%s: %s (%s)\n",
-		printable(response.Environment.Name), statsSummary(response.Total.Stats), dataThrough(response.DataThrough, response.Bucket))
+		response.Environment.Name, statsSummary(response.Total.Stats), dataThrough(response.DataThrough, response.Bucket))
 	if len(response.Groups) == 0 {
 		return nil
 	}

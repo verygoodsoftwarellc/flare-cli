@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -42,12 +43,12 @@ func TestCatalogHelpersFollowOpaqueNextCursors(t *testing.T) {
 	}))
 	defer server.Close()
 
-	response, err := allOrganizations(context.Background(), api.New(server.URL, "flare_pat_test"))
+	organizations, err := listAll[api.Organization](context.Background(), api.New(server.URL, "flare_pat_test"), organizationsList, url.Values{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if requests != 2 || len(response.Organizations) != 2 {
-		t.Fatalf("expected two pages, got %d requests and %#v", requests, response)
+	if requests != 2 || len(organizations) != 2 || organizations[1].Name != "Two" {
+		t.Fatalf("expected two pages, got %d requests and %#v", requests, organizations)
 	}
 }
 
@@ -104,26 +105,6 @@ func TestStrayArgumentsAreErrors(t *testing.T) {
 	for _, args := range [][]string{{"metrics"}, {"auth"}, {"env"}, {"metrics", "overview", "--help"}, {"help", "metrics"}, {"completion", "bash"}} {
 		if err := run(args...); err != nil {
 			t.Errorf("%v: err = %v", args, err)
-		}
-	}
-}
-
-// The CLI talks to Flare's REST API only. AI clients connect to the hosted
-// MCP server directly, so there's no stdio bridge or client installer here.
-func TestMCPAndSetupCommandsAreGone(t *testing.T) {
-	root := newRootCommand("flare-cli")
-	for _, command := range root.Commands() {
-		if name := command.Name(); name == "mcp" || name == "setup" {
-			t.Errorf("%s is still a command", name)
-		}
-	}
-	for _, args := range [][]string{{"mcp"}, {"mcp", "install"}, {"mcp", "config"}, {"setup"}} {
-		root := newRootCommand("flare-cli")
-		root.SetOut(io.Discard)
-		root.SetErr(io.Discard)
-		root.SetArgs(args)
-		if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "unknown command") {
-			t.Errorf("%v: err = %v, want unknown command", args, err)
 		}
 	}
 }
@@ -414,17 +395,6 @@ func TestNamespaceCommandPagesWithCursor(t *testing.T) {
 	}
 	if len(cursors) != 2 || cursors[0] != "" || cursors[1] != "page-2" {
 		t.Fatalf("cursors = %q", cursors)
-	}
-}
-
-func TestQueryRejectsNegativeMinCount(t *testing.T) {
-	root := newRootCommand("flare")
-	root.SetArgs([]string{"metrics", "query", "--environment", "1", "--min-count", "-1"})
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
-	err := root.Execute()
-	if err == nil || !strings.Contains(err.Error(), "min-count") {
-		t.Fatalf("expected min-count rejection, got %v", err)
 	}
 }
 

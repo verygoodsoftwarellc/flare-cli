@@ -48,11 +48,11 @@ func newAPICommand(options *rootOptions) *cobra.Command {
 			return nil
 		},
 		RunE: func(command *cobra.Command, args []string) error {
-			client, err := options.client()
+			settings, err := options.config()
 			if err != nil {
 				return err
 			}
-			endpoint, query, err := apiPath(client.BaseURL, args[0])
+			endpoint, query, err := apiPath(settings.APIURL, args[0])
 			if err != nil {
 				return err
 			}
@@ -90,6 +90,10 @@ func newAPICommand(options *rootOptions) *cobra.Command {
 				}
 			}
 
+			client, err := options.clientFor(settings)
+			if err != nil {
+				return err
+			}
 			call := apiCall{client: client, method: method, path: endpoint, query: query, body: body, header: header}
 			return call.run(command, options, paginate)
 		},
@@ -143,26 +147,18 @@ func (call apiCall) run(command *cobra.Command, options *rootOptions, paginate b
 	}
 }
 
-// writeBody prints JSON pretty and anything else made printable, keeping
-// its line breaks.
+// writeBody prints JSON pretty and anything else as it is, ending in a
+// newline.
 func writeBody(writer io.Writer, body []byte) {
-	if len(bytes.TrimSpace(body)) == 0 {
+	if len(bytes.TrimSpace(body)) == 0 || writeRawJSON(writer, body) == nil {
 		return
 	}
-	if json.Valid(body) && writeRawJSON(writer, body) == nil {
-		return
-	}
-	lines := strings.Split(strings.TrimRight(string(body), "\n"), "\n")
-	for _, line := range lines {
-		fmt.Fprintln(writer, printable(strings.ReplaceAll(line, "\t", "    ")))
-	}
+	fmt.Fprintln(writer, strings.TrimRight(string(body), "\n"))
 }
 
 func nextCursor(body []byte) string {
 	var page struct {
-		Pagination struct {
-			Next *string `json:"next"`
-		} `json:"pagination"`
+		Pagination api.Pagination `json:"pagination"`
 	}
 	if json.Unmarshal(body, &page) != nil || page.Pagination.Next == nil {
 		return ""

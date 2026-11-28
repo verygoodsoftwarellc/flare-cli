@@ -62,8 +62,17 @@ func (err *APIError) Error() string {
 // ReadError builds an APIError from a failed response, using its problem JSON
 // when it has any.
 func ReadError(response *http.Response) *APIError {
-	apiError := &APIError{Status: response.StatusCode, RetryAfter: response.Header.Get("Retry-After")}
-	_ = json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(apiError)
+	return problem(response.StatusCode, response.Header, response.Body)
+}
+
+// maxProblem caps how much of an error body is read for its problem JSON.
+const maxProblem = 1 << 20
+
+// problem is the APIError for a status, filled from the body's problem JSON
+// when it has any.
+func problem(status int, header http.Header, body io.Reader) *APIError {
+	apiError := &APIError{Status: status, RetryAfter: header.Get("Retry-After")}
+	_ = json.NewDecoder(io.LimitReader(body, maxProblem)).Decode(apiError)
 	return apiError
 }
 
@@ -159,8 +168,7 @@ func (client *Client) Do(ctx context.Context, method, path string, query url.Val
 // names. Other 403s, such as lacking permission to manage a project's
 // environments, aren't about the token, so they get no hint.
 func (client *Client) Error(response *Response) *APIError {
-	apiError := &APIError{Status: response.Status, RetryAfter: response.Header.Get("Retry-After")}
-	_ = json.Unmarshal(response.Body, apiError)
+	apiError := problem(response.Status, response.Header, bytes.NewReader(response.Body))
 	switch {
 	case response.Status == http.StatusUnauthorized:
 		apiError.Hint = client.AuthHint

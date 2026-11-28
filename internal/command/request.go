@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"text/tabwriter"
+	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
@@ -53,15 +55,35 @@ func show[T any](ctx context.Context, options *rootOptions, call request, render
 }
 
 // writeRawJSON pretty-prints a JSON body without decoding it, keeping every
-// field and number exactly as sent.
+// field and number exactly as sent. Characters the terminal writer would drop
+// can only be inside strings, so they're escaped there instead and the JSON
+// stays whole.
 func writeRawJSON(writer io.Writer, body []byte) error {
 	var pretty bytes.Buffer
 	if err := json.Indent(&pretty, bytes.TrimSpace(body), "", "  "); err != nil {
 		return fmt.Errorf("decode Flare response: %w", err)
 	}
-	pretty.WriteByte('\n')
-	_, err := writer.Write(pretty.Bytes())
+	escaped := escapeInvisible(pretty.String()) + "\n"
+	_, err := io.WriteString(writer, escaped)
 	return err
+}
+
+// escapeInvisible writes every rune that isn't visible, other than the
+// newlines indenting adds, as a JSON \u escape.
+func escapeInvisible(text string) string {
+	var escaped strings.Builder
+	for _, char := range text {
+		if char == '\n' || unicode.IsGraphic(char) {
+			escaped.WriteRune(char)
+			continue
+		}
+		if high, low := utf16.EncodeRune(char); high != utf8.RuneError {
+			fmt.Fprintf(&escaped, `\u%04x\u%04x`, high, low)
+			continue
+		}
+		fmt.Fprintf(&escaped, `\u%04x`, char)
+	}
+	return escaped.String()
 }
 
 // writeFields prints label/value pairs as an aligned block, skipping empty
@@ -75,6 +97,24 @@ func writeFields(writer io.Writer, fields [][2]string) error {
 		fmt.Fprintf(table, "%s:\t%s\n", field[0], printable(field[1]))
 	}
 	return table.Flush()
+}
+
+// environmentFlag is the -e every command about one environment takes.
+type environmentFlag struct {
+	id int64
+}
+
+func (environment *environmentFlag) bind(command *cobra.Command) {
+	command.Flags().Int64VarP(&environment.id, "environment", "e", 0, "environment ID (required)")
+}
+
+func (environment environmentFlag) validate() error {
+	return requireEnvironment(environment.id)
+}
+
+// path is an endpoint under the environment.
+func (environment environmentFlag) path(endpoint string) string {
+	return environmentPath(environment.id, endpoint)
 }
 
 // environmentPath is an endpoint under one environment.
@@ -126,9 +166,16 @@ func validHours(hours int) error {
 	return nil
 }
 
-func validLimit(limit, maximum int) error {
-	if limit < 1 || limit > maximum {
-		return fmt.Errorf("limit must be between 1 and %d", maximum)
+func inRange(name string, value, minimum, maximum int) error {
+	if value < minimum || value > maximum {
+		return fmt.Errorf("%s must be between %d and %d", name, minimum, maximum)
+	}
+	return nil
+}
+
+func required(name, value string) error {
+	if value == "" {
+		return fmt.Errorf("%s is required", name)
 	}
 	return nil
 }
@@ -140,15 +187,26 @@ func maxLength(name, value string) error {
 	return nil
 }
 
-// pageFlags are the cursor and limit every newest-first list takes.
+// pageFlags are the cursor and limit every paged list takes.
 type pageFlags struct {
-	limit  int
-	cursor string
+	limit    int
+	maxLimit int
+	cursor   string
 }
 
+// bind takes the server's usual page size and maximum.
 func (page *pageFlags) bind(command *cobra.Command, noun string) {
-	command.Flags().IntVar(&page.limit, "limit", defaultListLimit, fmt.Sprintf("%s per page (1-%d)", noun, maxListLimit))
+	page.bindLimits(command, noun, defaultListLimit, maxListLimit)
+}
+
+func (page *pageFlags) bindLimits(command *cobra.Command, noun string, defaultLimit, maxLimit int) {
+	page.maxLimit = maxLimit
+	command.Flags().IntVar(&page.limit, "limit", defaultLimit, fmt.Sprintf("%s per page (1-%d)", noun, maxLimit))
 	command.Flags().StringVar(&page.cursor, "cursor", "", "next page, from a previous run with the same flags (pagination.next with --json)")
+}
+
+func (page pageFlags) validate() error {
+	return inRange("limit", page.limit, 1, page.maxLimit)
 }
 
 func (page pageFlags) apply(query url.Values) {
@@ -171,6 +229,39 @@ func nextPageHint(options *rootOptions, noun string, next *string) {
 		return
 	}
 	fmt.Fprintf(options.errors, "More %s: run the same command with --cursor %s\n", noun, *next)
+}
+
+// operationNamespaces are the namespaces whose operations alerts and traces
+// name: requests and jobs.
+var operationNamespaces = []string{"web", "job"}
+
+// operationFlags name one web or job operation by namespace and target.
+type operationFlags struct {
+	namespace string
+	target    string
+}
+
+// bind adds --namespace and --target; namespaceHelp has a %s for the
+// namespaces.
+func (operation *operationFlags) bind(command *cobra.Command, namespaceHelp, targetHelp string) {
+	command.Flags().StringVarP(&operation.namespace, "namespace", "n", "", fmt.Sprintf(namespaceHelp, strings.Join(operationNamespaces, " or ")))
+	command.Flags().StringVar(&operation.target, "target", "", targetHelp)
+}
+
+// validate checks the operation is named, or when it's optional that it's
+// named fully or not at all.
+func (operation operationFlags) validate(optional bool) error {
+	if optional && (operation.namespace == "") != (operation.target == "") {
+		return errors.New("namespace and target go together")
+	}
+	if optional && operation.namespace == "" {
+		return nil
+	}
+	namespace := required("namespace", operation.namespace)
+	if namespace == nil {
+		namespace = oneOf("namespace", operation.namespace, operationNamespaces)
+	}
+	return errors.Join(namespace, required("target", operation.target), maxLength("target", operation.target))
 }
 
 // cursorCharacters are what base64url and URL-safe tokens use.

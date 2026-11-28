@@ -56,6 +56,33 @@ func TestEndpointCommandsRenderTables(t *testing.T) {
 			{"namespace":"web","target":"UsersController#show","reason":"12 slow of 900 requests in the last hour","keeps":"Keeps up to 5 requests",
 			 "estimate":{"text":"about 10 minutes"}},
 			{"namespace":"job","target":"EventJob","reason":null,"already_active":3}]}`,
+		"GET /api/v1/environments/7/namespaces/web/operations": `{` + environmentJSON + `,"namespace":"web","operations":[
+			{"operation":"UsersController#index","impact":42.5,"count":4,"sum":400,"avg":100,"error_rate":25}],"pagination":{"next":null,"previous":null}}`,
+		"GET /api/v1/environments/7/namespaces/job/series": `{` + environmentJSON + `,"namespace":"job","hours":1,"bucket":"minute",
+			"buckets":["2026-11-01T12:00:00Z","2026-11-01T12:01:00Z"],"data_through":"2026-11-01T12:01:00Z","selector":{"target":"EventJob"},
+			"stats":{"count":4,"sum":90000,"avg":22500,"error_count":1,"error_rate":25},
+			"series":{"count":[3,1],"sum":[60000,30000],"error_count":[1,0]}}`,
+		"GET /api/v1/alerts/13": `{"severity":"urgent","id":13,"kind":"silence","state":"firing","operation":"all traffic",
+			"started_at":"2026-11-01T12:00:00Z","prior_count":12000000,"window_minutes":15,"url":"https://flare.am/a/13"}`,
+		"GET /api/v1/environments/7/alerts": `{` + environmentJSON + `,"alerts":[
+			{"severity":"urgent","id":11,"kind":"fast_burn","state":"firing","namespace":"web","service":"rails","target":"UsersController#show",
+			 "operation":"UsersController#show","started_at":"2026-11-01T12:00:00Z","slo_target":99.5,"burn_rate":{"1h":14.4,"5m":20.1},
+			 "failure_rate":{"1h":0.072},"url":"https://flare.am/a/11"},
+			{"severity":"heads_up","id":12,"kind":"new_error","state":"reported","started_at":"2026-11-01T11:00:00Z","resolved_at":null,
+			 "error":{"id":42},"url":"https://flare.am/a/12"}],"pagination":{"next":null}}`,
+		"GET /api/v1/alerts/11": `{"severity":"urgent","id":11,"kind":"fast_burn","state":"resolved","operation":"UsersController#show",
+			"started_at":"2026-11-01T12:00:00Z","resolved_at":"2026-11-01T12:30:00Z","slo_target":99.5,"burn_rate":{"1h":14.4,"5m":null},
+			"failure_rate":{"1h":0.072},"suspect_change":{"id":1,"revision":"0123456789ab","occurred_at":"2026-11-01T11:55:00Z"},"url":"https://flare.am/a/11"}`,
+		"GET /api/v1/environments/7/alert_policy": `{` + environmentJSON + `,"enabled":true,"level":"balanced","slo_target":99.5,
+			"deploy_regressions":false,"overrides":[
+			{"namespace":"job","service":null,"target":"EventJob","operation":"EventJob","level":null,"slo_target":null,"muted":true,"muted_until":null},
+			{"namespace":"web","service":"rails","target":"UsersController#show","operation":"UsersController#show","level":"quiet","slo_target":99.0,
+			 "muted":false,"muted_until":null}]}`,
+		"PUT /api/v1/environments/7/alert_overrides": `{` + environmentJSON + `,"operation":"EventJob","environment_level":{"level":"balanced","slo_target":99.5},
+			"override":{"namespace":"job","service":null,"target":"EventJob","operation":"EventJob","level":null,"slo_target":null,
+			 "muted":true,"muted_until":"2026-11-02T12:00:00Z"}}`,
+		"DELETE /api/v1/environments/7/alert_overrides": `{` + environmentJSON + `,"operation":"EventJob",
+			"environment_level":{"level":"balanced","slo_target":99.5},"override":null}`,
 	})
 	for _, test := range []struct {
 		args       []string
@@ -106,6 +133,33 @@ func TestEndpointCommandsRenderTables(t *testing.T) {
 			"Production: dry run, nothing started",
 			"web        UsersController#show  Keeps up to 5 requests    about 10 minutes  12 slow of 900",
 			"job        EventJob              already active as rule 3"}, ""},
+		{[]string{"metrics", "namespace", "-e", "7", "-n", "web", "--sort", "impact"}, []string{
+			"OPERATION              COUNT  SUM    AVG    ERROR   IMPACT",
+			"UsersController#index  4      400ms  100ms  25.00%  42.5%"}, ""},
+		{[]string{"metrics", "series", "-e", "7", "-n", "job", "--target", "EventJob", "--hours", "1"}, []string{
+			"Production job: 4 requests, 1.5m total, 22.5s avg, 25.00% errors (2 minute buckets, data through 2026-11-01 07:01 EST)\n\nTIME",
+			"2026-11-01 07:01 EST  1"}, ""},
+		{[]string{"alerts", "view", "13"}, []string{"Prior count:  12000000 in 15 minutes"}, ""},
+		{[]string{"alerts", "list", "-e", "7"}, []string{
+			"11  2026-11-01 07:00 EST  fast_burn  urgent    firing    UsersController#show",
+			"12  2026-11-01 06:00 EST  new_error  heads_up  reported  error 42"}, ""},
+		{[]string{"alerts", "view", "11"}, []string{
+			"Alert:           11 fast_burn",
+			"Resolved:        2026-11-01 07:30 EST",
+			"SLO target:      99.5%",
+			"Burn rate:       1h 14.4x\n",
+			"Failure rate:    1h 7.20%",
+			"Suspect deploy:  0123456789ab at 2026-11-01 06:55 EST"}, ""},
+		{[]string{"alerts", "policy", "view", "-e", "7"}, []string{
+			"Enabled:             yes",
+			"Level:               balanced (99.5%)",
+			"Deploy regressions:  no",
+			"EventJob              job        -        EventJob              -            until unmuted",
+			"UsersController#show  web        rails    UsersController#show  quiet (99%)  no"}, ""},
+		{[]string{"alerts", "override", "set", "-e", "7", "-n", "job", "--target", "EventJob", "--mute", "1d"}, []string{
+			"EventJob: alerts at the environment's level, balanced (99.5%), muted until 2026-11-02 07:00 EST"}, ""},
+		{[]string{"alerts", "override", "remove", "-e", "7", "-n", "job", "--target", "EventJob"}, []string{
+			"EventJob: no override, alerts at the environment's level, balanced (99.5%)"}, ""},
 	} {
 		output, errors, err := runCLI(t, test.args...)
 		if err != nil {
