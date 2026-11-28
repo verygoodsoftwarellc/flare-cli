@@ -159,11 +159,22 @@ func (page pageFlags) apply(query url.Values) {
 }
 
 // nextPageHint says how to get the next page, on stderr so tables stay clean.
+// Flare's cursors are URL-safe tokens; one with anything else in it is
+// never echoed, so a bad server can't put control codes on the terminal or
+// shell syntax in a command people copy.
 func nextPageHint(options *rootOptions, noun string, next *string) {
-	if next != nil && *next != "" {
-		fmt.Fprintf(options.errors, "More %s: run the same command with --cursor %s\n", noun, *next)
+	if next == nil || *next == "" {
+		return
 	}
+	if strings.Trim(*next, cursorCharacters) != "" {
+		fmt.Fprintf(options.errors, "More %s: the next cursor has unexpected characters; see pagination.next with --json\n", noun)
+		return
+	}
+	fmt.Fprintf(options.errors, "More %s: run the same command with --cursor %s\n", noun, *next)
 }
+
+// cursorCharacters are what base64url and URL-safe tokens use.
+const cursorCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_=.~"
 
 const (
 	defaultListLimit = 50

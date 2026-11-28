@@ -198,3 +198,36 @@ func TestJSONPrintsTheResponseBodyAsSent(t *testing.T) {
 		}
 	}
 }
+
+func TestNextPageHintsNeverEchoAnUnsafeCursor(t *testing.T) {
+	const evil = `"next-\u001b]0;pwned\u0007; rm -rf ~"`
+	page := `"environment":{"id":7,"name":"Production"},"pagination":{"next":` + evil + `}`
+	newFakeFlare(t, map[string]string{
+		"GET /api/v1/environments/7/errors":                    `{"errors":[],` + page + `}`,
+		"GET /api/v1/environments/7/traces":                    `{"traces":[],` + page + `}`,
+		"GET /api/v1/environments/7/alerts":                    `{"alerts":[],` + page + `}`,
+		"GET /api/v1/environments/7/namespaces/web/operations": `{"operations":[],` + page + `}`,
+	})
+	for _, args := range [][]string{
+		{"errors", "list", "-e", "7"},
+		{"traces", "list", "-e", "7"},
+		{"alerts", "list", "-e", "7"},
+		{"metrics", "namespace", "-e", "7", "-n", "web"},
+	} {
+		output, errors, err := runCLI(t, args...)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		if strings.ContainsAny(output+errors, "\x1b\x07") || strings.Contains(errors, "rm -rf") {
+			t.Errorf("%v: unsafe cursor echoed: stdout %q stderr %q", args, output, errors)
+		}
+		if !strings.Contains(errors, "see pagination.next with --json") {
+			t.Errorf("%v: stderr %q should still say there's more", args, errors)
+		}
+	}
+
+	newFakeFlare(t, map[string]string{"GET /api/v1/environments/7/traces": `{"traces":[],"pagination":{"next":"eyJpZCI6MX0-_="}}`})
+	if _, errors, _ := runCLI(t, "traces", "list", "-e", "7"); !strings.Contains(errors, "--cursor eyJpZCI6MX0-_=\n") {
+		t.Errorf("a URL-safe cursor should be offered, stderr %q", errors)
+	}
+}
