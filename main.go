@@ -16,6 +16,8 @@ func main() {
 	}
 }
 
+// formatError makes the error safe for the terminal: errors often carry the
+// server's own detail text, which must not drive it.
 func formatError(name string, err error) string {
-	return fmt.Sprintf("%s: %v", name, err)
+	return command.TerminalSafe(fmt.Sprintf("%s: %v", name, err))
 }

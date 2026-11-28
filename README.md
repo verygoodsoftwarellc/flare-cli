@@ -1,6 +1,6 @@
 # Flare CLI
 
-Read application performance data from [Flare](https://flare.am).
+Read application performance data from [Flare](https://flare.am) through its REST API.
 
 ## Install
 
@@ -46,6 +46,7 @@ To import an existing token without placing it in shell history or process argum
 flare-cli org list
 flare-cli project list --org 123
 flare-cli environment list --project 456
+flare-cli environment overviews --environment 789,790 --hours 24
 flare-cli metrics overview --environment 789 --hours 24
 flare-cli metrics namespace --environment 789 --namespace web --sort sum
 flare-cli metrics namespace-overview --environment 789 --namespace job --hours 1
@@ -59,63 +60,36 @@ The metrics commands mirror the Flare web pages. `overview` is the environment p
 
 Series use minute buckets for 1h and 6h windows, hour buckets for 24h to 168h, and day buckets for 672h. In JSON every series is `{count, sum, error_count}` arrays aligned to the response's `buckets` list; per-bucket averages are `sum / count`.
 
-Add `--json` to any data command for stable machine-readable output.
-
-## MCP
-
-One command signs you in and connects every supported AI client on your machine to Flare's hosted MCP server at `https://flare.am/mcp`:
+## Deploys, errors and traces
 
 ```sh
-flare-cli setup
+flare-cli changes list --environment 789 --hours 168
+flare-cli errors list --environment 789 --sort last_seen
+flare-cli errors view 42
+flare-cli traces list --environment 789 --namespace web --target UsersController#show
+flare-cli traces view 1234
+flare-cli trace-rules create --environment 789 --namespace web --target UsersController#show --dry-run
+flare-cli trace-rules list --environment 789
+flare-cli trace-rules view 56
 ```
 
-It finds Claude Code, Codex, Cursor and Claude Desktop, configures each one for the server (Claude Code and Codex through their own `mcp add` commands, Cursor in `~/.cursor/mcp.json`, keeping your other servers), checks the server with an MCP `initialize` and `tools/list`, and prints a first question to ask. Claude Desktop has no file for remote servers, so `setup` tells you how to add Flare as a custom connector instead.
+`errors list` is the environment's Errors page, filtered with `--state` and `--operation`; `errors view` adds the operations an error raised in and its latest occurrence with a backtrace. `traces view` prints a trace's spans in tree order. `trace-rules create` starts capturing traces for up to an hour (leave out `--namespace` and `--target` and Flare picks the operations); `extend` and `stop` change a rule. Starting, extending and stopping need the `traces:write` scope. Paged lists print the `--cursor` for the next page on stderr.
 
-Each client signs in to Flare itself, in your browser, the first time it connects: `/mcp` in Claude Code, `codex mcp login flare` in Codex, and Cursor's MCP settings. For a client that can't sign in on its own (a machine with no browser, say), `--token` writes your personal access token into its configuration instead. Codex can't store a header from its CLI, so with `--token` it reads the token from `FLARE_TOKEN`.
+Add `--json` to any data command to print the API's response as it was sent, pretty-printed.
+
+## Any endpoint
+
+`flare-cli api` calls any endpoint with your token, like `gh api`:
 
 ```sh
-flare-cli setup --dry-run
-flare-cli setup --client cursor
-flare-cli setup --force
-flare-cli setup --token
+flare-cli api organizations
+flare-cli api 'environments?project_id=456' --paginate
+flare-cli api -X GET environments/789/errors -f operation=UsersController#show
+flare-cli api environments/789/trace_rules -F dry_run=true -f capture=errors
 ```
 
-`setup` leaves a client's existing `flare` server alone unless it already matches; `--force` replaces it. `flare-cli mcp install --remote --client <name>` does the same as `setup` for chosen clients.
+The path may leave out `/api/v1`. `-f` adds a string field and `-F` a typed one (`true`, `false`, `null`, numbers, `@file`, `@-`); fields go in the query string for GET and DELETE and in a JSON body otherwise, and their presence makes the default method POST. `--input` sends a file as the body, `-H` adds a header, and `--paginate` follows `pagination.next`. A response that isn't 2xx prints its body on stderr and exits 1. Run `flare-cli api --help` for the rest.
 
-### Local MCP server
+## AI clients
 
-`flare-cli mcp` is a stdio MCP server for clients that only run local servers. It forwards each message to Flare's hosted MCP server with your personal access token (from `auth login` or `FLARE_TOKEN`, honoring `--api-url`) and writes the replies back, so it always offers the hosted server's tools. Configure it with:
-
-```sh
-flare-cli auth login
-flare-cli mcp install
-```
-
-The local installer supports Codex and Claude Code. It uses the absolute path to `flare-cli`, is safe to run again, and never copies your personal access token into another application's configuration. To target one client, preview changes, or intentionally replace an existing `flare` server:
-
-```sh
-flare-cli mcp install --client codex
-flare-cli mcp install --dry-run
-flare-cli mcp install --client claude --force
-```
-
-For another MCP client, print a generic configuration containing the resolved executable path:
-
-```sh
-flare-cli mcp config
-```
-
-It has this shape:
-
-```json
-{
-  "mcpServers": {
-    "flare": {
-      "command": "/absolute/path/to/flare-cli",
-      "args": ["mcp"]
-    }
-  }
-}
-```
-
-It offers whatever the hosted server does. Tools that change something are listed only when your token has their scope. Changing alert settings needs `alerts:write`, which `auth login` offers as an unticked box in the browser: run it again and tick the box to add it. If your token is missing a scope a tool needs, the tool's error says so.
+To connect Claude, Codex, Cursor or another AI client to Flare, use Flare's hosted MCP server: see https://flare.am/docs/mcp. `flare-cli mcp` is gone, so if you registered it with `flare-cli mcp install`, remove that entry and add the hosted server instead.

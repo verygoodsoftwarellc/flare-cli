@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -42,12 +43,12 @@ func TestCatalogHelpersFollowOpaqueNextCursors(t *testing.T) {
 	}))
 	defer server.Close()
 
-	response, err := allOrganizations(context.Background(), api.New(server.URL, "flare_pat_test"))
+	organizations, err := listAll[api.Organization](context.Background(), api.New(server.URL, "flare_pat_test"), organizationsList, url.Values{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if requests != 2 || len(response.Organizations) != 2 {
-		t.Fatalf("expected two pages, got %d requests and %#v", requests, response)
+	if requests != 2 || len(organizations) != 2 || organizations[1].Name != "Two" {
+		t.Fatalf("expected two pages, got %d requests and %#v", requests, organizations)
 	}
 }
 
@@ -88,7 +89,6 @@ func TestStrayArgumentsAreErrors(t *testing.T) {
 		{[]string{"metrics", "seires"}, "series"},
 		{[]string{"auth", "statsu"}, "status"},
 		{[]string{"env", "lst"}, "list"},
-		{[]string{"mcp", "instal"}, "install"},
 		{[]string{"completion", "zhs"}, "zsh"},
 		{[]string{"metrics", "xyzzy"}, ""},
 		{[]string{"project", "list", "123"}, ""},
@@ -398,17 +398,6 @@ func TestNamespaceCommandPagesWithCursor(t *testing.T) {
 	}
 }
 
-func TestQueryRejectsNegativeMinCount(t *testing.T) {
-	root := newRootCommand("flare")
-	root.SetArgs([]string{"metrics", "query", "--environment", "1", "--min-count", "-1"})
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
-	err := root.Execute()
-	if err == nil || !strings.Contains(err.Error(), "min-count") {
-		t.Fatalf("expected min-count rejection, got %v", err)
-	}
-}
-
 func TestUnauthorizedResponsesExplainHowToSignInAgain(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -441,15 +430,7 @@ func TestUnauthorizedResponsesExplainHowToSignInAgain(t *testing.T) {
 			t.Setenv("FLARE_TOKEN", "flare_pat_revoked")
 		}
 		t.Setenv("FLARE_API_URL", server.URL)
-		commands := [][]string{{"org", "list"}, {"auth", "status"}}
-		if test.envToken {
-			// Regression: ISSUE-001 — setup dropped the FLARE_TOKEN hint on a 401
-			// Found by /qa on 2026-11-13
-			// Report: .nunebot/qa-reports/qa-report-flare-cli-setup-2026-11-13.md
-			// Without FLARE_TOKEN, setup signs in again instead of failing.
-			commands = append(commands, []string{"setup", "--client", "cursor"})
-		}
-		for _, args := range commands {
+		for _, args := range [][]string{{"org", "list"}, {"auth", "status"}} {
 			if test.flag {
 				args = append(args, "--api-url", server.URL)
 			}
