@@ -419,3 +419,80 @@ type StartTracingResponse struct {
 	DryRun      bool             `json:"dry_run"`
 	WouldStart  []TracePick      `json:"would_start"`
 }
+
+// Alert is one alert, shaped like an incident in a webhook body. Which of
+// the optional parts are present depends on its kind.
+type Alert struct {
+	ID            int64              `json:"id"`
+	Kind          string             `json:"kind"`
+	Severity      string             `json:"severity"`
+	State         string             `json:"state"`
+	Namespace     string             `json:"namespace"`
+	Service       string             `json:"service"`
+	Target        string             `json:"target"`
+	Operation     string             `json:"operation"`
+	StartedAt     string             `json:"started_at"`
+	ResolvedAt    *string            `json:"resolved_at"`
+	SloTarget     any                `json:"slo_target"`
+	BurnRate      map[string]any     `json:"burn_rate"`
+	FailureRate   map[string]float64 `json:"failure_rate"`
+	PriorCount    any                `json:"prior_count"`
+	WindowMinutes any                `json:"window_minutes"`
+	Change        *AlertChange       `json:"change"`
+	SuspectChange *AlertChange       `json:"suspect_change"`
+	Error         *struct {
+		ID         int64  `json:"id"`
+		ErrorClass string `json:"error_class"`
+		Message    string `json:"message"`
+		Location   string `json:"location"`
+	} `json:"error"`
+	URL string `json:"url"`
+}
+
+type AlertChange struct {
+	ID         int64  `json:"id"`
+	Revision   string `json:"revision"`
+	OccurredAt string `json:"occurred_at"`
+}
+
+type AlertsResponse struct {
+	Environment Environment `json:"environment"`
+	Alerts      []Alert     `json:"alerts"`
+	Pagination  Pagination  `json:"pagination"`
+}
+
+// AlertLevel is a level's name, null for an older target that isn't one,
+// and its target percentage.
+type AlertLevel struct {
+	Level     *string  `json:"level"`
+	SloTarget *float64 `json:"slo_target"`
+}
+
+// AlertOverride is one operation's own level (null: the environment's) or
+// mute (MutedUntil null: until someone unmutes it).
+type AlertOverride struct {
+	Namespace string  `json:"namespace"`
+	Service   *string `json:"service"`
+	Target    string  `json:"target"`
+	Operation string  `json:"operation"`
+	AlertLevel
+	Muted      bool    `json:"muted"`
+	MutedUntil *string `json:"muted_until"`
+}
+
+type AlertPolicy struct {
+	Environment Environment `json:"environment"`
+	Enabled     bool        `json:"enabled"`
+	AlertLevel
+	DeployRegressions bool            `json:"deploy_regressions"`
+	Overrides         []AlertOverride `json:"overrides"`
+}
+
+// AlertOverrideResponse is the operation after an override was set or
+// removed; Override is null when it follows the environment again.
+type AlertOverrideResponse struct {
+	Environment      Environment    `json:"environment"`
+	Operation        string         `json:"operation"`
+	EnvironmentLevel AlertLevel     `json:"environment_level"`
+	Override         *AlertOverride `json:"override"`
+}

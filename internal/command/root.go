@@ -63,6 +63,7 @@ func newRootCommandWith(options *rootOptions) *cobra.Command {
 		newTracesCommand(options),
 		newTraceRulesCommand(options),
 		newIntegrationsCommand(options),
+		newAlertsCommand(options),
 	)
 	command.InitDefaultCompletionCmd()
 	rejectStrayArgs(command)
