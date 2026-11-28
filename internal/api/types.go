@@ -20,6 +20,8 @@ type Environment struct {
 	ID        int64  `json:"id"`
 	ProjectID int64  `json:"project_id"`
 	Name      string `json:"name"`
+	// Kind is production or other.
+	Kind string `json:"kind,omitempty"`
 }
 
 // Selector identifies one operation (or one group of a generic query)
@@ -193,4 +195,227 @@ type Change struct {
 	FinishedAt       *string  `json:"finished_at"`
 	RolloutSeconds   *float64 `json:"rollout_seconds"`
 	Bucket           *string  `json:"bucket"`
+}
+
+// ChangesResponse is GET /api/v1/environments/:id/changes.
+type ChangesResponse struct {
+	Environment Environment `json:"environment"`
+	Window
+	Changes []Change `json:"changes"`
+}
+
+// Integration is a Slack channel or webhook an environment's alerts go to,
+// never its URL or secret.
+type Integration struct {
+	ID      int64  `json:"id"`
+	Kind    string `json:"kind"`
+	Name    string `json:"name"`
+	State   string `json:"state"`
+	Urgent  bool   `json:"urgent"`
+	HeadsUp bool   `json:"heads_up"`
+}
+
+type IntegrationsResponse struct {
+	Environment  Environment   `json:"environment"`
+	Integrations []Integration `json:"integrations"`
+}
+
+// ErrorSummary is one distinct error; Count is its events in the window.
+type ErrorSummary struct {
+	ID          int64  `json:"id"`
+	Fingerprint string `json:"fingerprint"`
+	ErrorClass  string `json:"error_class"`
+	Message     string `json:"message"`
+	Location    string `json:"location"`
+	Operation   string `json:"operation"`
+	State       string `json:"state"`
+	FirstSeenAt string `json:"first_seen_at"`
+	LastSeenAt  string `json:"last_seen_at"`
+	Count       int64  `json:"count"`
+	URL         string `json:"url"`
+}
+
+type ErrorsResponse struct {
+	Environment Environment      `json:"environment"`
+	Hours       int              `json:"hours"`
+	WindowStart string           `json:"window_start"`
+	State       string           `json:"state"`
+	Sort        string           `json:"sort"`
+	Operation   *string          `json:"operation"`
+	StateCounts map[string]int64 `json:"state_counts"`
+	Errors      []ErrorSummary   `json:"errors"`
+	Pagination  Pagination       `json:"pagination"`
+}
+
+type ErrorDetail struct {
+	ErrorSummary
+	Unhandled          int64  `json:"unhandled"`
+	FirstRevision      string `json:"first_revision"`
+	ResolvedAt         string `json:"resolved_at"`
+	ResolvedInRevision string `json:"resolved_in_revision"`
+}
+
+// ErrorSample is one stored occurrence. ID is null for the occurrence Flare
+// kept once the samples expired.
+type ErrorSample struct {
+	ID         *int64 `json:"id"`
+	OccurredAt string `json:"occurred_at"`
+	Revision   string `json:"revision"`
+	HexTraceID string `json:"hex_trace_id"`
+}
+
+type Frame struct {
+	File   string `json:"file"`
+	Line   int    `json:"line"`
+	Method string `json:"method"`
+	App    bool   `json:"app"`
+}
+
+// ErrorOccurrence is one occurrence's details. Available is false once they
+// expire, and Message then says why.
+type ErrorOccurrence struct {
+	ErrorSample
+	TraceID       *int64            `json:"trace_id"`
+	Available     bool              `json:"available"`
+	Message       string            `json:"message"`
+	Handled       *bool             `json:"handled"`
+	Route         string            `json:"route"`
+	Host          string            `json:"host"`
+	Cause         map[string]string `json:"cause"`
+	Backtrace     []Frame           `json:"backtrace"`
+	OmittedFrames int               `json:"omitted_frames"`
+}
+
+type ErrorOperation struct {
+	Operation string `json:"operation"`
+	Count     int64  `json:"count"`
+}
+
+type ErrorResponse struct {
+	Environment Environment      `json:"environment"`
+	Error       ErrorDetail      `json:"error"`
+	Hours       int              `json:"hours"`
+	Bucket      string           `json:"bucket"`
+	WindowStart string           `json:"window_start"`
+	Operations  []ErrorOperation `json:"operations"`
+	Samples     []ErrorSample    `json:"samples"`
+	Sample      *ErrorOccurrence `json:"sample"`
+}
+
+// TraceSummary is one captured trace. CaptureReason is slow, error, baseline
+// or match, or null when its rule kept every request.
+type TraceSummary struct {
+	ID            int64   `json:"id"`
+	EnvironmentID int64   `json:"environment_id"`
+	RootName      string  `json:"root_name"`
+	StartedAt     string  `json:"started_at"`
+	DurationMs    float64 `json:"duration_ms"`
+	SpanCount     int64   `json:"span_count"`
+	Rule          string  `json:"rule"`
+	CaptureReason string  `json:"capture_reason"`
+}
+
+type TracesResponse struct {
+	Environment Environment    `json:"environment"`
+	Traces      []TraceSummary `json:"traces"`
+	Pagination  Pagination     `json:"pagination"`
+}
+
+// Span is one span in tree order. Count is set when repeated siblings were
+// collapsed into it, with their total duration.
+type Span struct {
+	Depth      int     `json:"depth"`
+	Name       string  `json:"name"`
+	Label      string  `json:"label"`
+	Kind       string  `json:"kind"`
+	OffsetMs   float64 `json:"offset_ms"`
+	DurationMs float64 `json:"duration_ms"`
+	Source     string  `json:"source"`
+	Count      int     `json:"count"`
+}
+
+type TraceResponse struct {
+	Trace     TraceSummary `json:"trace"`
+	Available bool         `json:"available"`
+	Message   string       `json:"message"`
+	Collapsed bool         `json:"collapsed"`
+	Truncated bool         `json:"truncated"`
+	Spans     []Span       `json:"spans"`
+}
+
+// Estimate is how long until an active trace rule fills.
+type Estimate struct {
+	Text string `json:"text"`
+}
+
+// TextNote is any part of a response that says what it means in Text.
+type TextNote struct {
+	Text string `json:"text"`
+}
+
+type TraceRule struct {
+	ID                 int64     `json:"id"`
+	EnvironmentID      int64     `json:"environment_id"`
+	Name               string    `json:"name"`
+	Capture            string    `json:"capture"`
+	Keeps              string    `json:"keeps"`
+	FilterDescriptions []string  `json:"filter_descriptions"`
+	RequestedCount     int64     `json:"requested_count"`
+	CapturedCount      int64     `json:"captured_count"`
+	BaselineCount      int64     `json:"baseline_count"`
+	Status             string    `json:"status"`
+	Reason             string    `json:"reason"`
+	StartedBy          string    `json:"started_by"`
+	StartedAt          string    `json:"started_at"`
+	ExpiresAt          string    `json:"expires_at"`
+	Estimate           *Estimate `json:"estimate"`
+	// Result is started or already_active, from create.
+	Result string `json:"result"`
+}
+
+// TraceRuleDetail is one rule with what its traces say. Extend and stop
+// return only the TraceRule part to a token without traces:read.
+type TraceRuleDetail struct {
+	TraceRule
+	Analysis *struct {
+		Summary *struct {
+			Headline string `json:"headline"`
+		} `json:"summary"`
+	} `json:"analysis"`
+	Health   *TextNote      `json:"health"`
+	FixCheck *TextNote      `json:"fix_check"`
+	Traces   []TraceSummary `json:"traces"`
+}
+
+type TraceRulesResponse struct {
+	Environment Environment `json:"environment"`
+	TraceRules  []TraceRule `json:"trace_rules"`
+}
+
+// TracePick is an operation a dry run would start tracing, or why it can't.
+type TracePick struct {
+	Namespace     string    `json:"namespace"`
+	Target        string    `json:"target"`
+	Reason        string    `json:"reason"`
+	Keeps         string    `json:"keeps"`
+	Estimate      *Estimate `json:"estimate"`
+	Error         string    `json:"error"`
+	AlreadyActive *int64    `json:"already_active"`
+}
+
+// TraceSuggestion is what to trace instead when nothing qualified.
+type TraceSuggestion struct {
+	Message string `json:"message"`
+}
+
+// StartTracingResponse is POST environments/:id/trace_rules, started or a
+// dry run.
+type StartTracingResponse struct {
+	Environment Environment      `json:"environment"`
+	TraceRules  []TraceRule      `json:"trace_rules"`
+	Errors      []string         `json:"errors"`
+	Message     string           `json:"message"`
+	Suggestion  *TraceSuggestion `json:"suggestion"`
+	DryRun      bool             `json:"dry_run"`
+	WouldStart  []TracePick      `json:"would_start"`
 }

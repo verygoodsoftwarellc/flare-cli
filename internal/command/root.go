@@ -58,6 +58,11 @@ func newRootCommandWith(options *rootOptions) *cobra.Command {
 		newProjectCommand(options),
 		newEnvironmentCommand(options),
 		newMetricsCommand(options),
+		newChangesCommand(options),
+		newErrorsCommand(options),
+		newTracesCommand(options),
+		newTraceRulesCommand(options),
+		newIntegrationsCommand(options),
 	)
 	command.InitDefaultCompletionCmd()
 	rejectStrayArgs(command)
@@ -363,7 +368,7 @@ func newEnvironmentCommand(options *rootOptions) *cobra.Command {
 		},
 	}
 	list.Flags().Int64Var(&projectID, "project", 0, "filter by project ID")
-	parent.AddCommand(list)
+	parent.AddCommand(list, newOverviewCommand(options, "overviews"))
 	return parent
 }
 
