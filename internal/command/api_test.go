@@ -134,6 +134,9 @@ func TestAPIRefusesOtherHostsAndBadInput(t *testing.T) {
 		{[]string{"x", "-H", "NoColon"}, `-H takes "Name: value"`},
 		{[]string{"x", "-F", "a=@/does/not/exist"}, "field a:"},
 		{[]string{"x", "-F", "a=@-", "-F", "b=@-"}, "stdin can be read only once"},
+		{[]string{"x", "--input", "-", "-F", "a=@-"}, "stdin can be read only once"},
+		{[]string{"x?dry_run=true;a=1"}, "invalid query"},
+		{[]string{"x?a=%zz"}, "invalid query"},
 		{[]string{"-X", "POST", "x", "--paginate"}, "--paginate works only with GET"},
 	} {
 		_, _, err := runCLI(t, append([]string{"api"}, test.args...)...)

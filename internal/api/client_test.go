@@ -138,3 +138,31 @@ func TestDoSendsJSONAndReturnsTheBodyAsSent(t *testing.T) {
 		t.Fatalf("body %s, err %v", body, err)
 	}
 }
+
+func TestRedirectsStayOnTheServer(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		t.Errorf("the request reached another server with Authorization %q", request.Header.Get("Authorization"))
+	}))
+	defer other.Close()
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/away":
+			http.Redirect(writer, request, other.URL+"/x", http.StatusTemporaryRedirect)
+		case "/here":
+			http.Redirect(writer, request, server.URL+"/done", http.StatusTemporaryRedirect)
+		default:
+			_, _ = writer.Write([]byte(`{}`))
+		}
+	}))
+	defer server.Close()
+
+	client := New(server.URL, "flare_pat_test")
+	if _, err := client.Send(context.Background(), http.MethodPost, "/away", nil, strings.NewReader(`{"a":1}`), nil); err == nil ||
+		!strings.Contains(err.Error(), "refusing a redirect") {
+		t.Fatalf("err = %v, want a refused redirect", err)
+	}
+	if response, err := client.Send(context.Background(), http.MethodGet, "/here", nil, nil, nil); err != nil || !response.OK() {
+		t.Fatalf("same-server redirect: %v %+v", err, response)
+	}
+}

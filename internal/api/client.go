@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -80,9 +81,22 @@ func New(baseURL, token string) *Client {
 	return &Client{
 		BaseURL:    strings.TrimRight(baseURL, "/"),
 		Token:      token,
-		HTTPClient: &http.Client{Timeout: 30 * time.Second},
+		HTTPClient: &http.Client{Timeout: 30 * time.Second, CheckRedirect: sameOrigin},
 		ErrWriter:  io.Discard,
 	}
+}
+
+// sameOrigin follows a redirect only to the scheme and host the request
+// started on, so the token and any request body never leave the server.
+func sameOrigin(request *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	first := via[0].URL
+	if !strings.EqualFold(request.URL.Scheme, first.Scheme) || !strings.EqualFold(request.URL.Host, first.Host) {
+		return fmt.Errorf("refusing a redirect from %s to another server", first.Host)
+	}
+	return nil
 }
 
 // maxBody caps how much of a response is read: far more than any Flare

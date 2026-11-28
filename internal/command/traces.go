@@ -27,6 +27,9 @@ const (
 
 // bindTraceOperation adds the optional --namespace and --target that narrow
 // traces to one operation; both or neither.
+// maxDepth caps how far a span is indented, whatever depth the server sends.
+const maxDepth = 40
+
 func bindTraceOperation(command *cobra.Command, operation *operationFlags) {
 	operation.bind(command, "one operation's namespace: %s (with --target)",
 		"its Controller#action or job class, as metrics namespace lists it (with --namespace)")
@@ -112,7 +115,7 @@ func newTracesViewCommand(options *rootOptions) *cobra.Command {
 						count = fmt.Sprintf("x%d", span.Count)
 					}
 					rows = append(rows, []string{formatMilliseconds(span.OffsetMs), formatMilliseconds(span.DurationMs), count, span.Kind,
-						strings.Repeat("  ", span.Depth) + truncate(name, 80), span.Source})
+						strings.Repeat("  ", min(max(span.Depth, 0), maxDepth)) + truncate(name, 80), span.Source})
 				}
 				if err := writeTable(options.output, []string{"OFFSET", "DURATION", "COUNT", "KIND", "SPAN", "SOURCE"}, rows); err != nil {
 					return err

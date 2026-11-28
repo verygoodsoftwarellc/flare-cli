@@ -56,7 +56,7 @@ func newAPICommand(options *rootOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fields, err := parseFields(rawFields, typedFields, options.input)
+			fields, err := parseFields(rawFields, typedFields, options.input, input == "-")
 			if err != nil {
 				return err
 			}
@@ -130,10 +130,14 @@ func (call apiCall) run(command *cobra.Command, options *rootOptions, paginate b
 			return err
 		}
 		if !response.OK() {
-			writeBody(options.errors, response.Body)
+			if err := writeBody(options.errors, response.Body); err != nil {
+				return err
+			}
 			return fmt.Errorf("HTTP %d: %w", response.Status, call.client.Error(response))
 		}
-		writeBody(options.output, response.Body)
+		if err := writeBody(options.output, response.Body); err != nil {
+			return err
+		}
 		if !paginate {
 			return nil
 		}
@@ -149,11 +153,15 @@ func (call apiCall) run(command *cobra.Command, options *rootOptions, paginate b
 
 // writeBody prints JSON pretty and anything else as it is, ending in a
 // newline.
-func writeBody(writer io.Writer, body []byte) {
-	if len(bytes.TrimSpace(body)) == 0 || writeRawJSON(writer, body) == nil {
-		return
+func writeBody(writer io.Writer, body []byte) error {
+	switch {
+	case len(bytes.TrimSpace(body)) == 0:
+		return nil
+	case json.Valid(body):
+		return writeRawJSON(writer, body)
 	}
-	fmt.Fprintln(writer, strings.TrimRight(string(body), "\n"))
+	_, err := fmt.Fprintln(writer, strings.TrimRight(string(body), "\n"))
+	return err
 }
 
 func nextCursor(body []byte) string {
@@ -190,7 +198,11 @@ func apiPath(baseURL, raw string) (string, url.Values, error) {
 	if endpoint != "/api" && !strings.HasPrefix(endpoint, "/api/") {
 		endpoint = "/api/v1" + strings.TrimSuffix(endpoint, "/")
 	}
-	return endpoint, parsed.Query(), nil
+	query, err := url.ParseQuery(parsed.RawQuery)
+	if err != nil {
+		return "", nil, fmt.Errorf("invalid query in %q: %w", raw, err)
+	}
+	return endpoint, query, nil
 }
 
 type field struct {
@@ -199,7 +211,8 @@ type field struct {
 }
 
 // parseFields reads -f fields as strings and -F fields as typed values.
-func parseFields(rawFields, typedFields []string, stdin io.Reader) ([]field, error) {
+// stdinUsed is true when --input already takes stdin.
+func parseFields(rawFields, typedFields []string, stdin io.Reader, stdinUsed bool) ([]field, error) {
 	fields := make([]field, 0, len(rawFields)+len(typedFields))
 	for _, raw := range rawFields {
 		key, value, err := splitField("-f", raw)
@@ -208,7 +221,6 @@ func parseFields(rawFields, typedFields []string, stdin io.Reader) ([]field, err
 		}
 		fields = append(fields, field{key, value})
 	}
-	stdinUsed := false
 	for _, raw := range typedFields {
 		key, value, err := splitField("-F", raw)
 		if err != nil {

@@ -92,4 +92,4 @@ The path may leave out `/api/v1`. `-f` adds a string field and `-F` a typed one 
 
 ## AI clients
 
-To connect Claude, Codex, Cursor or another AI client to Flare, use Flare's hosted MCP server: see https://flare.am/docs/mcp.
+To connect Claude, Codex, Cursor or another AI client to Flare, use Flare's hosted MCP server: see https://flare.am/docs/mcp. `flare-cli mcp` is gone, so if you registered it with `flare-cli mcp install`, remove that entry and add the hosted server instead.

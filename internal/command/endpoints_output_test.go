@@ -179,3 +179,19 @@ func TestEndpointCommandsRenderTables(t *testing.T) {
 		}
 	}
 }
+
+func TestTraceViewClampsSpanDepth(t *testing.T) {
+	newFakeFlare(t, map[string]string{
+		"GET /api/v1/traces/5": `{"trace":{"id":5,"root_name":"x","started_at":"2026-11-01T12:00:00Z","duration_ms":1,"span_count":2},
+			"available":true,"spans":[{"id":"a","depth":-3,"name":"shallow","offset_ms":0,"duration_ms":1},
+			{"id":"b","depth":100000000,"name":"deep","offset_ms":0,"duration_ms":1}]}`,
+	})
+	stdout, _, err := runCLI(t, "traces", "view", "5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Columns pad to the widest span: one indented maxDepth levels.
+	if !strings.Contains(stdout, "shallow") || !strings.Contains(stdout, strings.Repeat("  ", maxDepth)+"deep") || len(stdout) > 1000 {
+		t.Fatalf("depth not clamped:\n%s", stdout)
+	}
+}
