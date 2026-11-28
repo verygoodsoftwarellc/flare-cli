@@ -93,7 +93,7 @@ func sameOrigin(request *http.Request, via []*http.Request) error {
 		return errors.New("stopped after 10 redirects")
 	}
 	first := via[0].URL
-	if !strings.EqualFold(request.URL.Scheme, first.Scheme) || !strings.EqualFold(request.URL.Host, first.Host) {
+	if request.URL.Scheme != first.Scheme || request.URL.Host != first.Host {
 		return fmt.Errorf("refusing a redirect from %s to another server", first.Host)
 	}
 	return nil

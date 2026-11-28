@@ -130,10 +130,8 @@ func (call apiCall) run(command *cobra.Command, options *rootOptions, paginate b
 			return err
 		}
 		if !response.OK() {
-			if err := writeBody(options.errors, response.Body); err != nil {
-				return err
-			}
-			return fmt.Errorf("HTTP %d: %w", response.Status, call.client.Error(response))
+			failed := fmt.Errorf("HTTP %d: %w", response.Status, call.client.Error(response))
+			return errors.Join(failed, writeBody(options.errors, response.Body))
 		}
 		if err := writeBody(options.output, response.Body); err != nil {
 			return err
