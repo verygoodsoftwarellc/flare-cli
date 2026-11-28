@@ -53,8 +53,6 @@ func newRootCommand(name string) *cobra.Command {
 		newProjectCommand(options),
 		newEnvironmentCommand(options),
 		newMetricsCommand(options),
-		newMCPCommand(options),
-		newSetupCommand(options),
 	)
 	command.InitDefaultCompletionCmd()
 	rejectStrayArgs(command)

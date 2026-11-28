@@ -88,7 +88,6 @@ func TestStrayArgumentsAreErrors(t *testing.T) {
 		{[]string{"metrics", "seires"}, "series"},
 		{[]string{"auth", "statsu"}, "status"},
 		{[]string{"env", "lst"}, "list"},
-		{[]string{"mcp", "instal"}, "install"},
 		{[]string{"completion", "zhs"}, "zsh"},
 		{[]string{"metrics", "xyzzy"}, ""},
 		{[]string{"project", "list", "123"}, ""},
@@ -105,6 +104,26 @@ func TestStrayArgumentsAreErrors(t *testing.T) {
 	for _, args := range [][]string{{"metrics"}, {"auth"}, {"env"}, {"metrics", "overview", "--help"}, {"help", "metrics"}, {"completion", "bash"}} {
 		if err := run(args...); err != nil {
 			t.Errorf("%v: err = %v", args, err)
+		}
+	}
+}
+
+// The CLI talks to Flare's REST API only. AI clients connect to the hosted
+// MCP server directly, so there's no stdio bridge or client installer here.
+func TestMCPAndSetupCommandsAreGone(t *testing.T) {
+	root := newRootCommand("flare-cli")
+	for _, command := range root.Commands() {
+		if name := command.Name(); name == "mcp" || name == "setup" {
+			t.Errorf("%s is still a command", name)
+		}
+	}
+	for _, args := range [][]string{{"mcp"}, {"mcp", "install"}, {"mcp", "config"}, {"setup"}} {
+		root := newRootCommand("flare-cli")
+		root.SetOut(io.Discard)
+		root.SetErr(io.Discard)
+		root.SetArgs(args)
+		if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "unknown command") {
+			t.Errorf("%v: err = %v, want unknown command", args, err)
 		}
 	}
 }
@@ -441,15 +460,7 @@ func TestUnauthorizedResponsesExplainHowToSignInAgain(t *testing.T) {
 			t.Setenv("FLARE_TOKEN", "flare_pat_revoked")
 		}
 		t.Setenv("FLARE_API_URL", server.URL)
-		commands := [][]string{{"org", "list"}, {"auth", "status"}}
-		if test.envToken {
-			// Regression: ISSUE-001 — setup dropped the FLARE_TOKEN hint on a 401
-			// Found by /qa on 2026-11-13
-			// Report: .nunebot/qa-reports/qa-report-flare-cli-setup-2026-11-13.md
-			// Without FLARE_TOKEN, setup signs in again instead of failing.
-			commands = append(commands, []string{"setup", "--client", "cursor"})
-		}
-		for _, args := range commands {
+		for _, args := range [][]string{{"org", "list"}, {"auth", "status"}} {
 			if test.flag {
 				args = append(args, "--api-url", server.URL)
 			}
