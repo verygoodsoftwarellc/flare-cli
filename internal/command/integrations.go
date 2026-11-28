@@ -8,7 +8,9 @@ import (
 )
 
 func newIntegrationsCommand(options *rootOptions) *cobra.Command {
-	parent := &cobra.Command{Use: "integrations", Short: "See where alerts go"}
+	// Hidden like alerts: Flare serves integrations only to organizations with
+	// alerts turned on, and alerts stay out of public docs until launch.
+	parent := &cobra.Command{Use: "integrations", Short: "See where alerts go", Hidden: true}
 	var environmentID int64
 	list := &cobra.Command{
 		Use:   "list",

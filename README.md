@@ -71,7 +71,6 @@ flare-cli traces view 1234
 flare-cli trace-rules create --environment 789 --namespace web --target UsersController#show --dry-run
 flare-cli trace-rules list --environment 789
 flare-cli trace-rules view 56
-flare-cli integrations list --environment 789
 ```
 
 `errors list` is the environment's Errors page, filtered with `--state` and `--operation`; `errors view` adds the operations an error raised in and its latest occurrence with a backtrace. `traces view` prints a trace's spans in tree order. `trace-rules create` starts capturing traces for up to an hour (leave out `--namespace` and `--target` and Flare picks the operations); `extend` and `stop` change a rule. Starting, extending and stopping need the `traces:write` scope. Paged lists print the `--cursor` for the next page on stderr.

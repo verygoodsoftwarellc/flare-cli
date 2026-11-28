@@ -135,12 +135,14 @@ func TestAlertCommandsRenderTables(t *testing.T) {
 
 func TestAlertsAreHiddenButWork(t *testing.T) {
 	root := newRootCommand("flare-cli")
-	alerts, _, err := root.Find([]string{"alerts"})
-	if err != nil || alerts.Name() != "alerts" {
-		t.Fatalf("alerts command missing: %v", err)
-	}
-	if !alerts.Hidden {
-		t.Fatal("alerts should stay hidden while they're behind a feature flag")
+	for _, name := range []string{"alerts", "integrations"} {
+		command, _, err := root.Find([]string{name})
+		if err != nil || command.Name() != name {
+			t.Fatalf("%s command missing: %v", name, err)
+		}
+		if !command.Hidden {
+			t.Fatalf("%s should stay hidden while alerts are behind a feature flag", name)
+		}
 	}
 	output := &bytes.Buffer{}
 	root.SetOut(output)
@@ -148,8 +150,10 @@ func TestAlertsAreHiddenButWork(t *testing.T) {
 	if err := root.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(output.String(), "\n  alerts ") {
-		t.Fatalf("root help lists alerts:\n%s", output)
+	for _, name := range []string{"alerts", "integrations"} {
+		if strings.Contains(output.String(), "\n  "+name+" ") {
+			t.Fatalf("root help lists %s:\n%s", name, output)
+		}
 	}
 }
 
