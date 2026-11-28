@@ -22,3 +22,10 @@ func TestFormatErrorUsesInvokedExecutableName(t *testing.T) {
 		t.Fatalf("unexpected error %q", got)
 	}
 }
+
+func TestFormatErrorDropsControlCharacters(t *testing.T) {
+	got := formatError("flare-cli", errors.New("Forbidden\x1b]0;pwned\x07 \u202eslow\nDid you mean this?\n\tlist"))
+	if got != "flare-cli: Forbidden]0;pwned slow\nDid you mean this?\n\tlist" {
+		t.Fatalf("unexpected error %q", got)
+	}
+}
