@@ -32,7 +32,7 @@ func newAPICommand(options *rootOptions) *cobra.Command {
 			"It must be on the Flare server you use (--api-url or FLARE_API_URL); URLs to other hosts are refused.\n\n" +
 			"-f key=value adds a string field. -F key=value adds a typed one: true, false, null and numbers become JSON " +
 			"values, @file reads the value from a file and @- from stdin. A key ending in [] collects its values into an " +
-			"array in the order given. For a repeated scalar key in a JSON body, the last flag wins. " +
+			"array in the order given. Repeated query fields keep all values in flag order. For a repeated scalar key in a JSON body, the last flag wins. " +
 			"Fields go in the query string for GET and DELETE and in a JSON body otherwise; with --input the body " +
 			"is that file (or - for stdin) and fields go in the query string. Put values containing # or & in fields " +
 			"rather than in the path.\n\n" +
