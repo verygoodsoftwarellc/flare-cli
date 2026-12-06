@@ -1,6 +1,7 @@
 package command
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -252,7 +253,7 @@ func newTraceRulesCreateCommand(options *rootOptions) *cobra.Command {
 				body["namespace"], body["target"] = operation.namespace, operation.target
 			}
 			if filters != "" {
-				var list []map[string]json.RawMessage
+				var list []json.RawMessage
 				if err := json.Unmarshal([]byte(filters), &list); err != nil || list == nil {
 					return errors.New("filters must be a JSON array of filter objects")
 				}
@@ -260,7 +261,7 @@ func newTraceRulesCreateCommand(options *rootOptions) *cobra.Command {
 					return fmt.Errorf("filters accepts at most %d filters", maxTraceFilters)
 				}
 				for _, filter := range list {
-					if filter == nil {
+					if !bytes.HasPrefix(bytes.TrimSpace(filter), []byte{'{'}) {
 						return errors.New("filters must be a JSON array of filter objects")
 					}
 				}
