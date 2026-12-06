@@ -252,12 +252,17 @@ func newTraceRulesCreateCommand(options *rootOptions) *cobra.Command {
 				body["namespace"], body["target"] = operation.namespace, operation.target
 			}
 			if filters != "" {
-				var list []json.RawMessage
-				if err := json.Unmarshal([]byte(filters), &list); err != nil {
+				var list []map[string]json.RawMessage
+				if err := json.Unmarshal([]byte(filters), &list); err != nil || list == nil {
 					return errors.New("filters must be a JSON array of filter objects")
 				}
 				if len(list) > maxTraceFilters {
 					return fmt.Errorf("filters accepts at most %d filters", maxTraceFilters)
+				}
+				for _, filter := range list {
+					if filter == nil {
+						return errors.New("filters must be a JSON array of filter objects")
+					}
 				}
 				body["filters"] = list
 			}
