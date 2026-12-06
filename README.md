@@ -65,6 +65,7 @@ Series use minute buckets for 1h and 6h windows, hour buckets for 24h to 168h, a
 ```sh
 flare-cli changes list --environment 789 --hours 168
 flare-cli errors list --environment 789 --sort last_seen
+flare-cli errors list --environment 789 --sort impact
 flare-cli errors view 42
 flare-cli traces list --environment 789 --namespace web --target UsersController#show
 flare-cli traces view 1234

@@ -222,17 +222,19 @@ type IntegrationsResponse struct {
 
 // ErrorSummary is one distinct error; Count is its events in the window.
 type ErrorSummary struct {
-	ID          int64  `json:"id"`
-	Fingerprint string `json:"fingerprint"`
-	ErrorClass  string `json:"error_class"`
-	Message     string `json:"message"`
-	Location    string `json:"location"`
-	Operation   string `json:"operation"`
-	State       string `json:"state"`
-	FirstSeenAt string `json:"first_seen_at"`
-	LastSeenAt  string `json:"last_seen_at"`
-	Count       int64  `json:"count"`
-	URL         string `json:"url"`
+	ID              int64    `json:"id"`
+	Fingerprint     string   `json:"fingerprint"`
+	ErrorClass      string   `json:"error_class"`
+	Message         string   `json:"message"`
+	Location        string   `json:"location"`
+	Operation       string   `json:"operation"`
+	State           string   `json:"state"`
+	FirstSeenAt     string   `json:"first_seen_at"`
+	LastSeenAt      string   `json:"last_seen_at"`
+	Count           int64    `json:"count"`
+	Failed          *float64 `json:"failed"`
+	FailedOperation string   `json:"failed_operation"`
+	URL             string   `json:"url"`
 }
 
 type ErrorsResponse struct {
