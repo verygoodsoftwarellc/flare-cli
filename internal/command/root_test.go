@@ -43,7 +43,7 @@ func TestCatalogHelpersFollowOpaqueNextCursors(t *testing.T) {
 	}))
 	defer server.Close()
 
-	organizations, err := listAll[api.Organization](context.Background(), api.New(server.URL, "flare_pat_test"), organizationsList, url.Values{})
+	organizations, err := lookupCatalog[api.Organization](context.Background(), api.New(server.URL, "flare_pat_test"), organizationsList)
 	if err != nil {
 		t.Fatal(err)
 	}

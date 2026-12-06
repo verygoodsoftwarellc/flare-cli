@@ -343,7 +343,7 @@ func newProjectCommand(options *rootOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			organizations, err := listAll[api.Organization](command.Context(), client, organizationsList, url.Values{"limit": {"100"}})
+			organizations, err := lookupCatalog[api.Organization](command.Context(), client, organizationsList)
 			if err != nil {
 				return err
 			}
@@ -379,11 +379,11 @@ func newEnvironmentCommand(options *rootOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			projects, err := listAll[api.Project](command.Context(), client, projectsList, url.Values{"limit": {"100"}})
+			projects, err := lookupCatalog[api.Project](command.Context(), client, projectsList)
 			if err != nil {
 				return err
 			}
-			organizations, err := listAll[api.Organization](command.Context(), client, organizationsList, url.Values{"limit": {"100"}})
+			organizations, err := lookupCatalog[api.Organization](command.Context(), client, organizationsList)
 			if err != nil {
 				return err
 			}
@@ -565,9 +565,15 @@ func decodePart(response map[string]json.RawMessage, key string, value any) erro
 	return nil
 }
 
-func listAll[T any](ctx context.Context, client *api.Client, catalog list, query url.Values) ([]T, error) {
-	items, err := allPages(ctx, client, catalog, query)
+// lookupCatalog fetches parent names for display. A token can list the rows
+// without being allowed to read a parent catalog, so the table can use IDs.
+func lookupCatalog[T any](ctx context.Context, client *api.Client, catalog list) ([]T, error) {
+	items, err := allPages(ctx, client, catalog, url.Values{"limit": {"100"}})
 	if err != nil {
+		var response *api.APIError
+		if errors.As(err, &response) && response.Status == http.StatusForbidden {
+			return nil, nil
+		}
 		return nil, err
 	}
 	return decodeItems[T](items)
