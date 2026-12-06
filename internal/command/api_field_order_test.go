@@ -39,19 +39,36 @@ func TestAPIMixedFieldsKeepLastScalarAndReadStdinOnce(t *testing.T) {
 	if got := fake.last(t).body["key"]; got != 2.0 {
 		t.Errorf("body key = %#v, want 2", got)
 	}
-	if _, _, err := runCLI(t, "api", "-X", "GET", "example", "-F", "key=2", "-f", "key=final"); err != nil {
-		t.Fatal(err)
-	}
-	if got := fake.last(t).query["key"]; !reflect.DeepEqual(got, []string{"2", "final"}) {
-		t.Errorf("query key = %q, want [2 final]", got)
-	}
 	assertRejected(t, append(append([]string(nil), fields...), "--input", "-"), "stdin can be read only once")
 	assertRejected(t, []string{"api", "example", "-F", "key=2", "-f", "bad"}, "-f takes key=value")
 	fake.mutex.Lock()
 	requests := len(fake.requests)
 	fake.mutex.Unlock()
-	if requests != 3 {
-		t.Fatalf("sent %d requests, want only the three valid ones", requests)
+	if requests != 2 {
+		t.Fatalf("sent %d requests, want only the two valid ones", requests)
+	}
+}
+
+func TestAPIMixedFieldsKeepRepeatedQueryValues(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		stdin string
+		flags []string
+	}{
+		{"GET", "", []string{"-X", "GET"}},
+		{"DELETE", "", []string{"-X", "DELETE"}},
+		{"POST with input", `{"example":true}`, []string{"--input", "-"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fake := newFakeFlare(t, nil)
+			args := append([]string{"api", "example", "-F", "key=2", "-f", "key=final"}, test.flags...)
+			if _, _, err := runCLIWithInput(t, test.stdin, args...); err != nil {
+				t.Fatal(err)
+			}
+			if got := fake.last(t).query["key"]; !reflect.DeepEqual(got, []string{"2", "final"}) {
+				t.Errorf("query key = %q, want [2 final]", got)
+			}
+		})
 	}
 }
 
