@@ -2,6 +2,7 @@ package command
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -19,5 +20,39 @@ func TestAPIKeepsMixedFieldArgumentsInOrder(t *testing.T) {
 	}
 	if got := fake.last(t).query["tags[]"]; !reflect.DeepEqual(got, []string{"2", "plain", "true"}) {
 		t.Errorf("query values = %q, want [2 plain true]", got)
+	}
+}
+
+func TestAPIMixedFieldsKeepLastScalarAndReadStdinOnce(t *testing.T) {
+	fake := newFakeFlare(t, nil)
+	fields := []string{"api", "example", "-F", "key=2", "-f", "key=final", "-F", "tags[]=@-", "-f", "tags[]=after"}
+	if _, _, err := runCLIWithInput(t, "from stdin", fields...); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"key": "final", "tags": []any{"from stdin", "after"}}
+	if got := fake.last(t).body; !reflect.DeepEqual(got, want) {
+		t.Fatalf("body = %#v, want %#v", got, want)
+	}
+	assertRejected(t, append(append([]string(nil), fields...), "--input", "-"), "stdin can be read only once")
+	assertRejected(t, []string{"api", "example", "-F", "key=2", "-f", "bad"}, "-f takes key=value")
+	fake.mutex.Lock()
+	requests := len(fake.requests)
+	fake.mutex.Unlock()
+	if requests != 1 {
+		t.Fatalf("sent %d requests, want only the valid one", requests)
+	}
+}
+
+func TestAPIFieldHelpDoesNotShowAnEmptyArrayDefault(t *testing.T) {
+	root := newRootCommand("flare-cli")
+	var output strings.Builder
+	root.SetOut(&output)
+	root.SetArgs([]string{"api", "--help"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	help := output.String()
+	if !strings.Contains(help, "--raw-field") || !strings.Contains(help, "--field") || strings.Contains(help, "(default [])") {
+		t.Fatalf("unexpected field help:\n%s", help)
 	}
 }
