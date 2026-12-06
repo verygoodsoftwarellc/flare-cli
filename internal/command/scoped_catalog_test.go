@@ -26,7 +26,7 @@ func TestCatalogListWithOnlyItsOwnScope(t *testing.T) {
 					return
 				}
 				w.WriteHeader(http.StatusForbidden)
-				fmt.Fprint(w, `{"detail":"This token requires another read scope."}`)
+				fmt.Fprint(w, `{"detail":"This token requires the org:read scope."}`)
 			}))
 			defer server.Close()
 			t.Setenv("FLARE_API_URL", server.URL)
@@ -41,7 +41,7 @@ func TestCatalogListWithOnlyItsOwnScope(t *testing.T) {
 				t.Errorf("row = %q, stderr = %q, want %q and no stderr", got, stderr, test.row)
 			}
 
-			assertRejected(t, []string{"org", "list"}, "requires another read scope")
+			assertRejected(t, []string{"org", "list"}, "requires the org:read scope")
 		})
 	}
 }
@@ -51,13 +51,14 @@ func TestCatalogListDistinguishesMissingScopesFromOtherLookupErrors(t *testing.T
 		status int
 		path   string
 		detail string
-		wantID bool
+		row    []string
 	}{
-		{http.StatusForbidden, "/api/v1/organizations", "This token requires the org:read scope.", true},
-		{http.StatusForbidden, "/api/v1/projects", "Project unavailable.", false},
-		{http.StatusForbidden, "/api/v1/organizations", "", false},
-		{http.StatusUnauthorized, "/api/v1/projects", "Token no longer accepted.", false},
-		{http.StatusBadGateway, "/api/v1/organizations", "Temporary problem.", false},
+		{http.StatusForbidden, "/api/v1/organizations", "This token requires the org:read Scope.", []string{"24", "Production", "Store", "6"}},
+		{http.StatusForbidden, "/api/v1/projects", "This token requires the project:read scope.", []string{"24", "Production", "17", "-"}},
+		{http.StatusForbidden, "/api/v1/projects", "Project outside the scope of this organization.", nil},
+		{http.StatusForbidden, "/api/v1/organizations", "", nil},
+		{http.StatusUnauthorized, "/api/v1/projects", "Token no longer accepted.", nil},
+		{http.StatusBadGateway, "/api/v1/organizations", "Temporary problem.", nil},
 	} {
 		t.Run(test.detail, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -79,14 +80,14 @@ func TestCatalogListDistinguishesMissingScopesFromOtherLookupErrors(t *testing.T
 			t.Setenv("FLARE_API_URL", server.URL)
 			t.Setenv("FLARE_TOKEN", "flare_pat_test")
 
-			if !test.wantID {
+			if test.row == nil {
 				assertRejected(t, []string{"environment", "list"}, test.detail)
 				return
 			}
 			output, stderr, err := runCLI(t, "environment", "list")
 			_, row, _ := strings.Cut(output, "\n")
-			if got := strings.Fields(row); err != nil || stderr != "" || !reflect.DeepEqual(got, []string{"24", "Production", "Store", "6"}) {
-				t.Fatalf("expected the project name and organization ID: stdout %q, stderr %q, err %v", output, stderr, err)
+			if got := strings.Fields(row); err != nil || stderr != "" || !reflect.DeepEqual(got, test.row) {
+				t.Fatalf("wanted row %q, got stdout %q, stderr %q, err %v", test.row, output, stderr, err)
 			}
 		})
 	}

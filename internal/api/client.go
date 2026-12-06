@@ -63,7 +63,9 @@ func (err *APIError) Error() string {
 // MissingScope reports a scope refusal. The API's problem response describes
 // missing scopes in its detail, without a separate scope field.
 func (err *APIError) MissingScope() bool {
-	return err.Status == http.StatusForbidden && strings.Contains(strings.ToLower(err.Detail), " scope")
+	detail := strings.ToLower(strings.TrimSpace(err.Detail))
+	return err.Status == http.StatusForbidden &&
+		strings.HasPrefix(detail, "this token requires the ") && strings.HasSuffix(detail, " scope.")
 }
 
 // ReadError builds an APIError from a failed response, using its problem JSON
@@ -192,7 +194,7 @@ func (client *Client) Error(response *Response) *APIError {
 	switch {
 	case response.Status == http.StatusUnauthorized:
 		apiError.Hint = client.AuthHint
-	case apiError.MissingScope():
+	case response.Status == http.StatusForbidden && strings.Contains(apiError.Detail, " scope"):
 		apiError.Hint = client.ScopeHint
 	}
 	return apiError
