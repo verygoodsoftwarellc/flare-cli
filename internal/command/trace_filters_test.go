@@ -2,6 +2,7 @@ package command
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -34,7 +35,7 @@ func TestTraceRulesCreateRequiresAnArrayOfFilterObjects(t *testing.T) {
 	if _, _, err := runCLI(t, "trace-rules", "create", "-e", "7", "--filters", maximum, "--dry-run"); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := fake.last(t).body["filters"].([]any); !ok || len(got) != maxTraceFilters {
-		t.Fatalf("filters at the limit = %#v, want %d objects", fake.last(t).body["filters"], maxTraceFilters)
+	if got, expected := fake.last(t).body["filters"], slices.Repeat(want, maxTraceFilters); !reflect.DeepEqual(got, expected) {
+		t.Fatalf("filters at the limit = %#v, want %#v", got, expected)
 	}
 }
