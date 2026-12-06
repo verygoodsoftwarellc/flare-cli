@@ -49,23 +49,30 @@ func TestCatalogListWithOnlyItsOwnScope(t *testing.T) {
 func TestCatalogListDistinguishesMissingScopesFromOtherLookupErrors(t *testing.T) {
 	for _, test := range []struct {
 		status int
+		path   string
 		detail string
 		wantID bool
 	}{
-		{http.StatusForbidden, "This token requires the org:read scope.", true},
-		{http.StatusForbidden, "Organization unavailable.", false},
-		{http.StatusBadGateway, "Temporary problem.", false},
+		{http.StatusForbidden, "/api/v1/organizations", "This token requires the org:read scope.", true},
+		{http.StatusForbidden, "/api/v1/projects", "Project unavailable.", false},
+		{http.StatusForbidden, "/api/v1/organizations", "", false},
+		{http.StatusUnauthorized, "/api/v1/projects", "Token no longer accepted.", false},
+		{http.StatusBadGateway, "/api/v1/organizations", "Temporary problem.", false},
 	} {
 		t.Run(test.detail, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == test.path {
+					w.WriteHeader(test.status)
+					fmt.Fprintf(w, `{"detail":%q}`, test.detail)
+					return
+				}
 				switch r.URL.Path {
 				case "/api/v1/environments":
 					fmt.Fprint(w, `{"environments":[{"id":24,"name":"Production","project_id":17}]}`)
 				case "/api/v1/projects":
 					fmt.Fprint(w, `{"projects":[{"id":17,"name":"Store","organization_id":6}]}`)
 				default:
-					w.WriteHeader(test.status)
-					fmt.Fprintf(w, `{"detail":%q}`, test.detail)
+					fmt.Fprint(w, `{}`)
 				}
 			}))
 			defer server.Close()
