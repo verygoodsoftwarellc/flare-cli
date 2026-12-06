@@ -35,16 +35,28 @@ func TestErrorsListSortByImpact(t *testing.T) {
 
 func TestErrorsListImpactRespectsServerSortAndScope(t *testing.T) {
 	fake := newFakeFlare(t, map[string]string{
-		"GET /api/v1/environments/7/errors": `{"sort":"count","detail":"This token requires the metrics:read scope."}`,
+		"GET /api/v1/environments/7/errors": `{"sort":"count"}`,
 	})
 	output, _, err := runCLI(t, "errors", "list", "-e", "7", "--sort", "impact")
 	if err != nil || strings.Contains(output, "IMPACT") {
 		t.Fatalf("server used count, got %q with error %v", output, err)
 	}
+	if got := fake.last(t).query.Get("sort"); got != "impact" {
+		t.Fatalf("sort = %q, want impact", got)
+	}
 	assertRejected(t, []string{"errors", "list", "-e", "7", "--sort", "impact", "--operation", "Jobs::Refresh"}, "operation only sorts by count")
 
 	fake.mutex.Lock()
 	fake.status = http.StatusForbidden
+	fake.respond = func(*http.Request) string { return `{"detail":"This token requires the metrics:read scope."}` }
 	fake.mutex.Unlock()
 	assertRejected(t, []string{"errors", "list", "-e", "7", "--sort", "impact"}, "requires the metrics:read scope")
+}
+
+func TestErrorsListImpactFallsBackToRequestedSort(t *testing.T) {
+	newFakeFlare(t, nil)
+	output, _, err := runCLI(t, "errors", "list", "-e", "7", "--sort", "impact")
+	if err != nil || !strings.Contains(output, "IMPACT") {
+		t.Fatalf("server omitted sort, got %q with error %v", output, err)
+	}
 }
