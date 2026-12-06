@@ -30,4 +30,11 @@ func TestTraceRulesCreateRequiresAnArrayOfFilterObjects(t *testing.T) {
 	if got := fake.last(t).body["filters"]; !reflect.DeepEqual(got, want) {
 		t.Fatalf("filters = %#v, want %#v", got, want)
 	}
+	maximum := "[" + strings.Repeat(filter+",", maxTraceFilters-1) + filter + "]"
+	if _, _, err := runCLI(t, "trace-rules", "create", "-e", "7", "--filters", maximum, "--dry-run"); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := fake.last(t).body["filters"].([]any); !ok || len(got) != maxTraceFilters {
+		t.Fatalf("filters at the limit = %#v, want %d objects", fake.last(t).body["filters"], maxTraceFilters)
+	}
 }
