@@ -45,3 +45,42 @@ func TestCatalogListWithOnlyItsOwnScope(t *testing.T) {
 		})
 	}
 }
+
+func TestCatalogListDistinguishesMissingScopesFromOtherLookupErrors(t *testing.T) {
+	for _, test := range []struct {
+		status int
+		detail string
+		wantID bool
+	}{
+		{http.StatusForbidden, "This token requires the org:read scope.", true},
+		{http.StatusForbidden, "Organization unavailable.", false},
+		{http.StatusBadGateway, "Temporary problem.", false},
+	} {
+		t.Run(test.detail, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/environments":
+					fmt.Fprint(w, `{"environments":[{"id":24,"name":"Production","project_id":17}]}`)
+				case "/api/v1/projects":
+					fmt.Fprint(w, `{"projects":[{"id":17,"name":"Store","organization_id":6}]}`)
+				default:
+					w.WriteHeader(test.status)
+					fmt.Fprintf(w, `{"detail":%q}`, test.detail)
+				}
+			}))
+			defer server.Close()
+			t.Setenv("FLARE_API_URL", server.URL)
+			t.Setenv("FLARE_TOKEN", "flare_pat_test")
+
+			if !test.wantID {
+				assertRejected(t, []string{"environment", "list"}, test.detail)
+				return
+			}
+			output, stderr, err := runCLI(t, "environment", "list")
+			_, row, _ := strings.Cut(output, "\n")
+			if got := strings.Fields(row); err != nil || stderr != "" || !reflect.DeepEqual(got, []string{"24", "Production", "Store", "6"}) {
+				t.Fatalf("expected the project name and organization ID: stdout %q, stderr %q, err %v", output, stderr, err)
+			}
+		})
+	}
+}

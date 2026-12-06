@@ -60,6 +60,10 @@ func (err *APIError) Error() string {
 	return detail
 }
 
+func (err *APIError) MissingScope() bool {
+	return err.Status == http.StatusForbidden && strings.Contains(err.Detail, " scope")
+}
+
 // ReadError builds an APIError from a failed response, using its problem JSON
 // when it has any.
 func ReadError(response *http.Response) *APIError {
@@ -186,7 +190,7 @@ func (client *Client) Error(response *Response) *APIError {
 	switch {
 	case response.Status == http.StatusUnauthorized:
 		apiError.Hint = client.AuthHint
-	case response.Status == http.StatusForbidden && strings.Contains(apiError.Detail, " scope"):
+	case apiError.MissingScope():
 		apiError.Hint = client.ScopeHint
 	}
 	return apiError

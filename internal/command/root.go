@@ -571,7 +571,7 @@ func lookupCatalog[T any](ctx context.Context, client *api.Client, catalog list)
 	items, err := allPages(ctx, client, catalog, url.Values{"limit": {"100"}})
 	if err != nil {
 		var response *api.APIError
-		if errors.As(err, &response) && response.Status == http.StatusForbidden {
+		if errors.As(err, &response) && response.MissingScope() {
 			return nil, nil
 		}
 		return nil, err
