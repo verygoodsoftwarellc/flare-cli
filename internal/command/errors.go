@@ -63,13 +63,12 @@ func newErrorsListCommand(options *rootOptions) *cobra.Command {
 				for _, name := range errorStates {
 					counts = append(counts, fmt.Sprintf("%s %d", name, response.StateCounts[name]))
 				}
-				appliedSort := response.Sort
-				if appliedSort == "" {
-					appliedSort = sort
+				summary := fmt.Sprintf("%s: %s errors in the last %d hours", response.Environment.Name, response.State, response.Hours)
+				if response.Sort != "" {
+					summary += ", by " + response.Sort
 				}
-				fmt.Fprintf(options.output, "%s: %s errors in the last %d hours, by %s (%s)\n\n",
-					response.Environment.Name, response.State, response.Hours, appliedSort, strings.Join(counts, ", "))
-				showImpact := appliedSort == "impact"
+				fmt.Fprintf(options.output, "%s (%s)\n\n", summary, strings.Join(counts, ", "))
+				showImpact := response.Sort == "impact"
 				header := []string{"ID", "COUNT", "CLASS", "MESSAGE", "LOCATION", "LAST SEEN"}
 				if showImpact {
 					header = append(header, "IMPACT", "AFFECTED OPERATION")

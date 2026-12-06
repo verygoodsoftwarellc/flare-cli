@@ -53,10 +53,15 @@ func TestErrorsListImpactRespectsServerSortAndScope(t *testing.T) {
 	assertRejected(t, []string{"errors", "list", "-e", "7", "--sort", "impact"}, "requires the metrics:read scope")
 }
 
-func TestErrorsListImpactFallsBackToRequestedSort(t *testing.T) {
-	newFakeFlare(t, nil)
+func TestErrorsListDoesNotClaimARequestedSortTheServerOmitted(t *testing.T) {
+	fake := newFakeFlare(t, map[string]string{
+		"GET /api/v1/environments/7/errors": `{"environment":{"name":"Production"},"state":"unresolved","hours":24,"errors":[{"id":42,"error_class":"Timeout"}]}`,
+	})
 	output, _, err := runCLI(t, "errors", "list", "-e", "7", "--sort", "impact")
-	if err != nil || !strings.Contains(output, "IMPACT") {
-		t.Fatalf("server omitted sort, got %q with error %v", output, err)
+	if err != nil || strings.Contains(output, ", by ") || strings.Contains(output, "IMPACT") || !strings.Contains(output, "Timeout") {
+		t.Fatalf("wanted rows without a claimed sort, got %q with error %v", output, err)
+	}
+	if got := fake.last(t).query.Get("sort"); got != "impact" {
+		t.Fatalf("sort = %q, want impact", got)
 	}
 }
