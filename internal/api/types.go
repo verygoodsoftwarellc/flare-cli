@@ -232,7 +232,7 @@ type ErrorSummary struct {
 	FirstSeenAt     string   `json:"first_seen_at"`
 	LastSeenAt      string   `json:"last_seen_at"`
 	Count           int64    `json:"count"`
-	Failed          *float64 `json:"failed"`
+	FailedPercent   *float64 `json:"failed"`
 	FailedOperation string   `json:"failed_operation"`
 	URL             string   `json:"url"`
 }

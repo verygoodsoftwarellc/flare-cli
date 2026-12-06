@@ -1,6 +1,7 @@
 package command
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -30,4 +31,20 @@ func TestErrorsListSortByImpact(t *testing.T) {
 			t.Errorf("unknown impact should be blank: %q", line)
 		}
 	}
+}
+
+func TestErrorsListImpactRespectsServerSortAndScope(t *testing.T) {
+	fake := newFakeFlare(t, map[string]string{
+		"GET /api/v1/environments/7/errors": `{"sort":"count","detail":"This token requires the metrics:read scope."}`,
+	})
+	output, _, err := runCLI(t, "errors", "list", "-e", "7", "--sort", "impact")
+	if err != nil || strings.Contains(output, "IMPACT") {
+		t.Fatalf("server used count, got %q with error %v", output, err)
+	}
+	assertRejected(t, []string{"errors", "list", "-e", "7", "--sort", "impact", "--operation", "Jobs::Refresh"}, "operation only sorts by count")
+
+	fake.mutex.Lock()
+	fake.status = http.StatusForbidden
+	fake.mutex.Unlock()
+	assertRejected(t, []string{"errors", "list", "-e", "7", "--sort", "impact"}, "requires the metrics:read scope")
 }
