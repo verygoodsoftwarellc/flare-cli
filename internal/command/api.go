@@ -21,7 +21,8 @@ const maxInput = 10 << 20
 
 func newAPICommand(options *rootOptions) *cobra.Command {
 	var method, input string
-	var rawFields, typedFields, headers []string
+	var headers []string
+	var fieldArgs []fieldArgument
 	var paginate bool
 	command := &cobra.Command{
 		Use:   "api <path>",
@@ -31,7 +32,7 @@ func newAPICommand(options *rootOptions) *cobra.Command {
 			"It must be on the Flare server you use (--api-url or FLARE_API_URL); URLs to other hosts are refused.\n\n" +
 			"-f key=value adds a string field. -F key=value adds a typed one: true, false, null and numbers become JSON " +
 			"values, @file reads the value from a file and @- from stdin. A key ending in [] collects its values into an " +
-			"array. Fields go in the query string for GET and DELETE and in a JSON body otherwise; with --input the body " +
+			"array in the order given. Fields go in the query string for GET and DELETE and in a JSON body otherwise; with --input the body " +
 			"is that file (or - for stdin) and fields go in the query string. Put values containing # or & in fields " +
 			"rather than in the path.\n\n" +
 			"The method is GET, or POST when there are fields or --input, unless -X says otherwise: add -X GET to send fields as a query. A response that " +
@@ -56,7 +57,7 @@ func newAPICommand(options *rootOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fields, err := parseFields(rawFields, typedFields, options.input, input == "-")
+			fields, err := parseFields(fieldArgs, options.input, input == "-")
 			if err != nil {
 				return err
 			}
@@ -99,8 +100,8 @@ func newAPICommand(options *rootOptions) *cobra.Command {
 		},
 	}
 	command.Flags().StringVarP(&method, "method", "X", "", "HTTP method (default GET, or POST with fields or --input)")
-	command.Flags().StringArrayVarP(&rawFields, "raw-field", "f", nil, "add a string field key=value (repeatable)")
-	command.Flags().StringArrayVarP(&typedFields, "field", "F", nil, "add a typed field key=value: true, false, null, numbers, @file or @- (repeatable)")
+	command.Flags().VarP(fieldFlag{args: &fieldArgs, name: "-f"}, "raw-field", "f", "add a string field key=value (repeatable)")
+	command.Flags().VarP(fieldFlag{args: &fieldArgs, name: "-F"}, "field", "F", "add a typed field key=value: true, false, null, numbers, @file or @- (repeatable)")
 	command.Flags().StringArrayVarP(&headers, "header", "H", nil, "add a request header \"Name: value\" (repeatable)")
 	command.Flags().StringVar(&input, "input", "", "send this file as the JSON request body (- for stdin)")
 	command.Flags().BoolVar(&paginate, "paginate", false, "follow pagination.next and print every page (GET only)")
@@ -208,27 +209,43 @@ type field struct {
 	value any
 }
 
+type fieldArgument struct {
+	flag  string
+	value string
+}
+
+// Both field flags append to the same slice so mixed -f and -F values keep
+// their order in the request.
+type fieldFlag struct {
+	args *[]fieldArgument
+	name string
+}
+
+func (flag fieldFlag) Set(value string) error {
+	*flag.args = append(*flag.args, fieldArgument{flag.name, value})
+	return nil
+}
+
+func (fieldFlag) String() string { return "[]" }
+func (fieldFlag) Type() string   { return "stringArray" }
+
 // parseFields reads -f fields as strings and -F fields as typed values.
 // stdinUsed is true when --input already takes stdin.
-func parseFields(rawFields, typedFields []string, stdin io.Reader, stdinUsed bool) ([]field, error) {
-	fields := make([]field, 0, len(rawFields)+len(typedFields))
-	for _, raw := range rawFields {
-		key, value, err := splitField("-f", raw)
+func parseFields(arguments []fieldArgument, stdin io.Reader, stdinUsed bool) ([]field, error) {
+	fields := make([]field, 0, len(arguments))
+	for _, argument := range arguments {
+		key, value, err := splitField(argument.flag, argument.value)
 		if err != nil {
 			return nil, err
 		}
-		fields = append(fields, field{key, value})
-	}
-	for _, raw := range typedFields {
-		key, value, err := splitField("-F", raw)
-		if err != nil {
-			return nil, err
+		var parsed any = value
+		if argument.flag == "-F" {
+			parsed, err = typedValue(value, stdin, &stdinUsed)
+			if err != nil {
+				return nil, fmt.Errorf("field %s: %w", key, err)
+			}
 		}
-		typed, err := typedValue(value, stdin, &stdinUsed)
-		if err != nil {
-			return nil, fmt.Errorf("field %s: %w", key, err)
-		}
-		fields = append(fields, field{key, typed})
+		fields = append(fields, field{key, parsed})
 	}
 	return fields, nil
 }
