@@ -14,7 +14,7 @@ import (
 // The server's allowed values for errors.
 var (
 	errorStates = []string{"unresolved", "resolving", "resolved", "ignored"}
-	errorSorts  = []string{"count", "last_seen", "first_seen"}
+	errorSorts  = []string{"count", "impact", "last_seen", "first_seen"}
 )
 
 const (
@@ -39,7 +39,8 @@ func newErrorsListCommand(options *rootOptions) *cobra.Command {
 		Short: "List the errors an environment recorded in a window",
 		Long: "One row per distinct error, as on the environment's Errors page: its class, message, location, the " +
 			"operation it first raised in, and its events in the window. --state filters (the header counts each " +
-			"state); --sort is count (most events), last_seen (latest) or first_seen (newest). --operation narrows to " +
+			"state); --sort is count (most events), impact (highest share of an operation's traffic affected, needs metrics:read), " +
+			"last_seen (latest) or first_seen (newest). --operation narrows to " +
 			"errors raised in one request or job, using a web target or job class from `metrics namespace` (e.g. " +
 			"UsersController#show or EventJob), ranked by count there, one page. Read one with `errors view`.",
 		RunE: func(command *cobra.Command, _ []string) error {
@@ -62,15 +63,31 @@ func newErrorsListCommand(options *rootOptions) *cobra.Command {
 				for _, name := range errorStates {
 					counts = append(counts, fmt.Sprintf("%s %d", name, response.StateCounts[name]))
 				}
-				fmt.Fprintf(options.output, "%s: %s errors in the last %d hours, by %s (%s)\n\n",
-					response.Environment.Name, response.State, response.Hours, response.Sort, strings.Join(counts, ", "))
+				summary := fmt.Sprintf("%s: %s errors in the last %d hours", response.Environment.Name, response.State, response.Hours)
+				if response.Sort != "" {
+					summary += ", by " + response.Sort
+				}
+				fmt.Fprintf(options.output, "%s (%s)\n\n", summary, strings.Join(counts, ", "))
+				showImpact := response.Sort == "impact"
+				header := []string{"ID", "COUNT", "CLASS", "MESSAGE", "LOCATION", "LAST SEEN"}
+				if showImpact {
+					header = append(header, "IMPACT", "AFFECTED OPERATION")
+				}
 				rows := make([][]string, 0, len(response.Errors))
 				for _, item := range response.Errors {
-					rows = append(rows, []string{fmt.Sprint(item.ID), fmt.Sprint(item.Count), item.ErrorClass,
-						truncate(item.Message, errorMessageWidth), item.Location, localTime(item.LastSeenAt)})
+					row := []string{fmt.Sprint(item.ID), fmt.Sprint(item.Count), item.ErrorClass,
+						truncate(item.Message, errorMessageWidth), item.Location, localTime(item.LastSeenAt)}
+					if showImpact {
+						impact := ""
+						if item.FailedPercent != nil {
+							impact = fmt.Sprintf("%.2f%%", *item.FailedPercent)
+						}
+						row = append(row, impact, item.FailedOperation)
+					}
+					rows = append(rows, row)
 				}
 				nextPageHint(options, "errors", response.Pagination.Next)
-				return writeTable(options.output, []string{"ID", "COUNT", "CLASS", "MESSAGE", "LOCATION", "LAST SEEN"}, rows)
+				return writeTable(options.output, header, rows)
 			})
 		},
 	}
