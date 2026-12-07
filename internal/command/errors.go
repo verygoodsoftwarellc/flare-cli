@@ -98,6 +98,9 @@ func newErrorsViewCommand(options *rootOptions) *cobra.Command {
 			if err := validHours(hours); err != nil {
 				return err
 			}
+			if command.Flags().Changed("sample-id") && sampleID <= 0 {
+				return errors.New("sample-id must be a positive whole number")
+			}
 			query := url.Values{"hours": {strconv.Itoa(hours)}}
 			api.AddInt(query, "sample_id", sampleID)
 			return show(command.Context(), options, get(recordPath("errors", parseID(args), ""), query), func(response api.ErrorResponse) error {
@@ -106,7 +109,7 @@ func newErrorsViewCommand(options *rootOptions) *cobra.Command {
 		},
 	}
 	command.Flags().IntVar(&hours, "hours", 168, "time window: "+joinInts(allowedHours))
-	command.Flags().Int64Var(&sampleID, "sample-id", 0, "show this occurrence instead of the latest (an id from the samples list)")
+	command.Flags().Int64Var(&sampleID, "sample-id", 0, "show this occurrence instead of the latest (a positive ID from the samples list)")
 	return command
 }
 
