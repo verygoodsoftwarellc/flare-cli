@@ -461,6 +461,9 @@ func newQueryCommand(options *rootOptions) *cobra.Command {
 			if err := errors.Join(scope.validate(false), selector.validate()); err != nil {
 				return err
 			}
+			if series && !options.json {
+				return errors.New("--series requires --json")
+			}
 			if minCount < 0 {
 				return errors.New("min-count must be 0 or more")
 			}
@@ -492,7 +495,7 @@ func newQueryCommand(options *rootOptions) *cobra.Command {
 	command.Flags().StringVar(&sort, "sort", "sum", "rank groups by "+strings.Join(querySorts, ", "))
 	command.Flags().StringVar(&direction, "direction", "desc", "asc or desc")
 	command.Flags().IntVar(&limit, "limit", 10, fmt.Sprintf("groups to return (1-%d, or 1-%d with --series)", maxQueryLimit, maxSeriesLimit))
-	command.Flags().BoolVar(&series, "series", false, "attach a bucketed series to the total and each group (JSON output)")
+	command.Flags().BoolVar(&series, "series", false, "attach a bucketed series to the total and each group (requires --json)")
 	command.Flags().IntVar(&minCount, "min-count", 0, "ignore groups with fewer requests (useful with --sort error_rate)")
 	return command
 }
