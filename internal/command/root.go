@@ -383,9 +383,14 @@ func newEnvironmentCommand(options *rootOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			organizations, err := listParents[api.Organization](command.Context(), client, organizationsList)
-			if err != nil {
-				return err
+			// Organizations are named through projects, so without any there
+			// is nothing to look up.
+			var organizations []api.Organization
+			if len(projects) > 0 {
+				organizations, err = listParents[api.Organization](command.Context(), client, organizationsList)
+				if err != nil {
+					return err
+				}
 			}
 			return writeTable(options.output, []string{"ID", "NAME", "PROJECT", "ORGANIZATION"}, environmentRows(environments, projects, organizations))
 		},

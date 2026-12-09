@@ -14,17 +14,20 @@ import (
 // them, so they show the parent IDs instead of failing.
 func TestCatalogListsShowParentIDsWhenParentsAreForbidden(t *testing.T) {
 	for _, test := range []struct {
-		name      string
-		args      []string
-		forbidden string
-		row       []string
+		name     string
+		args     []string
+		failures map[string]int
+		row      []string
 	}{
-		{"project without org:read", []string{"project", "list"}, "/api/v1/organizations", []string{"17", "Store", "6"}},
-		{"environment without org:read", []string{"environment", "list"}, "/api/v1/organizations", []string{"24", "Production", "Store", "6"}},
-		{"environment without project:read", []string{"environment", "list"}, "/api/v1/projects", []string{"24", "Production", "17", "-"}},
+		{"project without org:read", []string{"project", "list"}, map[string]int{"/api/v1/organizations": http.StatusForbidden}, []string{"17", "Store", "6"}},
+		{"environment without org:read", []string{"environment", "list"}, map[string]int{"/api/v1/organizations": http.StatusForbidden}, []string{"24", "Production", "Store", "6"}},
+		// Without projects there are no organizations to name, so a failing
+		// organizations lookup shows the lookup was skipped.
+		{"environment without project:read", []string{"environment", "list"},
+			map[string]int{"/api/v1/projects": http.StatusForbidden, "/api/v1/organizations": http.StatusTooManyRequests}, []string{"24", "Production", "17", "-"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			catalog(t, test.forbidden, http.StatusForbidden)
+			catalog(t, test.failures)
 			output, stderr, err := runCLI(t, test.args...)
 			_, row, _ := strings.Cut(output, "\n")
 			if got := strings.Fields(row); err != nil || stderr != "" || !reflect.DeepEqual(got, test.row) {
@@ -37,22 +40,22 @@ func TestCatalogListsShowParentIDsWhenParentsAreForbidden(t *testing.T) {
 func TestCatalogListsStillFailOnOtherErrors(t *testing.T) {
 	for _, status := range []int{http.StatusUnauthorized, http.StatusTooManyRequests, http.StatusBadGateway} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
-			catalog(t, "/api/v1/organizations", status)
+			catalog(t, map[string]int{"/api/v1/organizations": status})
 			assertRejected(t, []string{"project", "list"}, "lookup failed")
 		})
 	}
 	t.Run("forbidden rows", func(t *testing.T) {
-		catalog(t, "/api/v1/projects", http.StatusForbidden)
+		catalog(t, map[string]int{"/api/v1/projects": http.StatusForbidden})
 		assertRejected(t, []string{"project", "list"}, "lookup failed")
 	})
 }
 
-// catalog fakes the three catalog endpoints, answering path with status and
-// a problem detail.
-func catalog(t *testing.T, path string, status int) {
+// catalog fakes the three catalog endpoints, answering each path in failures
+// with its status and a problem detail.
+func catalog(t *testing.T, failures map[string]int) {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.URL.Path == path {
+		if status, found := failures[request.URL.Path]; found {
 			writer.WriteHeader(status)
 			fmt.Fprint(writer, `{"detail":"lookup failed"}`)
 			return
