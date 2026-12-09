@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -43,7 +42,7 @@ func TestCatalogHelpersFollowOpaqueNextCursors(t *testing.T) {
 	}))
 	defer server.Close()
 
-	organizations, err := listAll[api.Organization](context.Background(), api.New(server.URL, "flare_pat_test"), organizationsList, url.Values{})
+	organizations, err := listParents[api.Organization](context.Background(), api.New(server.URL, "flare_pat_test"), organizationsList)
 	if err != nil {
 		t.Fatal(err)
 	}
