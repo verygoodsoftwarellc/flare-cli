@@ -343,7 +343,7 @@ func newProjectCommand(options *rootOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			organizations, err := listAll[api.Organization](command.Context(), client, organizationsList, url.Values{"limit": {"100"}})
+			organizations, err := listParents[api.Organization](command.Context(), client, organizationsList)
 			if err != nil {
 				return err
 			}
@@ -379,13 +379,18 @@ func newEnvironmentCommand(options *rootOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			projects, err := listAll[api.Project](command.Context(), client, projectsList, url.Values{"limit": {"100"}})
+			projects, err := listParents[api.Project](command.Context(), client, projectsList)
 			if err != nil {
 				return err
 			}
-			organizations, err := listAll[api.Organization](command.Context(), client, organizationsList, url.Values{"limit": {"100"}})
-			if err != nil {
-				return err
+			// Organizations are named through projects, so without any there
+			// is nothing to look up.
+			var organizations []api.Organization
+			if len(projects) > 0 {
+				organizations, err = listParents[api.Organization](command.Context(), client, organizationsList)
+				if err != nil {
+					return err
+				}
 			}
 			return writeTable(options.output, []string{"ID", "NAME", "PROJECT", "ORGANIZATION"}, environmentRows(environments, projects, organizations))
 		},
@@ -565,8 +570,15 @@ func decodePart(response map[string]json.RawMessage, key string, value any) erro
 	return nil
 }
 
-func listAll[T any](ctx context.Context, client *api.Client, catalog list, query url.Values) ([]T, error) {
-	items, err := allPages(ctx, client, catalog, query)
+// listParents fetches the catalog a list's rows belong to, only to name each
+// row's parent. The rows were readable, so a 403 here means the token lacks
+// the parents' scope, and the table shows parent IDs instead of failing.
+func listParents[T any](ctx context.Context, client *api.Client, catalog list) ([]T, error) {
+	items, err := allPages(ctx, client, catalog, url.Values{"limit": {"100"}})
+	var apiError *api.APIError
+	if errors.As(err, &apiError) && apiError.Status == http.StatusForbidden {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
