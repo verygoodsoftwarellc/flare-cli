@@ -195,3 +195,33 @@ func TestTraceViewClampsSpanDepth(t *testing.T) {
 		t.Fatalf("depth not clamped:\n%s", stdout)
 	}
 }
+
+func TestTraceViewLabelsOutgoingRequests(t *testing.T) {
+	// Span rows as Flare's trace presenter builds them: an outgoing request's
+	// label is its method and host, with http_status and url beside it.
+	newFakeFlare(t, map[string]string{
+		"GET /api/v1/traces/5": `{"trace":{"id":5,"root_name":"GET /charges","started_at":"2026-11-01T12:00:00Z","duration_ms":90,"span_count":5},
+			"available":true,"spans":[
+			{"id":"root","depth":0,"name":"GET /charges","kind":"http","offset_ms":0,"duration_ms":90},
+			{"id":"a","parent_id":"root","depth":1,"name":"GET","label":"GET api.stripe.com","kind":"http","http_status":503,
+			 "url":"api.stripe.com/v1/charges","offset_ms":1,"duration_ms":40},
+			{"id":"b","parent_id":"root","depth":1,"name":"GET","label":"GET api.example.com","kind":"http","http_status":404,"offset_ms":41,"duration_ms":5},
+			{"id":"c","parent_id":"root","depth":1,"name":"GET","label":"GET api.example.com","kind":"http","offset_ms":46,"duration_ms":5,"status":"error"},
+			{"id":"d","parent_id":"root","depth":1,"name":"sql.active_record","label":"Charge Load","kind":"sql","offset_ms":51,"duration_ms":2}]}`,
+	})
+	stdout, _, err := runCLI(t, "traces", "view", "5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"http  GET /charges",
+		"http    GET 503 api.stripe.com/v1/charges",
+		"http    GET 404 api.example.com",
+		"http    GET api.example.com",
+		"sql     Charge Load",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("missing %q in:\n%s", want, stdout)
+		}
+	}
+}

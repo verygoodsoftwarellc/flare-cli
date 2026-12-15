@@ -334,6 +334,8 @@ type Span struct {
 	DurationMs float64 `json:"duration_ms"`
 	Source     string  `json:"source"`
 	Count      int     `json:"count"`
+	HTTPStatus int     `json:"http_status"`
+	URL        string  `json:"url"`
 }
 
 type TraceResponse struct {
