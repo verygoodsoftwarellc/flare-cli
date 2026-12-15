@@ -207,12 +207,12 @@ type ChangesResponse struct {
 // Integration is a Slack channel or webhook an environment's alerts go to,
 // never its URL or secret.
 type Integration struct {
-	ID      int64  `json:"id"`
-	Kind    string `json:"kind"`
-	Name    string `json:"name"`
-	State   string `json:"state"`
-	Urgent  bool   `json:"urgent"`
-	HeadsUp bool   `json:"heads_up"`
+	ID         int64  `json:"id"`
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
+	State      string `json:"state"`
+	NeedsYou   bool   `json:"needs_you"`
+	WorthALook bool   `json:"worth_a_look"`
 }
 
 type IntegrationsResponse struct {

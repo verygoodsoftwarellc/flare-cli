@@ -10,8 +10,8 @@ const environmentJSON = `"environment":{"id":7,"project_id":1,"name":"Production
 func TestEndpointCommandsRenderTables(t *testing.T) {
 	newFakeFlare(t, map[string]string{
 		"GET /api/v1/environments/7/integrations": `{` + environmentJSON + `,"integrations":[
-			{"id":3,"kind":"slack","name":"#alerts","state":"enabled","urgent":true,"heads_up":false},
-			{"id":4,"kind":"webhook","state":"failed","urgent":true,"heads_up":true}]}`,
+			{"id":3,"kind":"slack","name":"#alerts","state":"enabled","needs_you":true,"worth_a_look":false},
+			{"id":4,"kind":"webhook","state":"failed","needs_you":false,"worth_a_look":true}]}`,
 		"GET /api/v1/environments/7/changes": `{` + environmentJSON + `,"hours":24,"bucket":"hour","changes":[
 			{"id":1,"kind":"deploy","title":"Deploy","revision":"0123456789abcdef","previous_revision":null,"rollback":true,
 			 "occurred_at":"2026-11-01T12:00:00Z","finished_at":"2026-11-01T12:01:30Z","rollout_seconds":90,"bucket":"2026-11-01T12:00:00Z"}]}`,
@@ -62,15 +62,15 @@ func TestEndpointCommandsRenderTables(t *testing.T) {
 			"buckets":["2026-11-01T12:00:00Z","2026-11-01T12:01:00Z"],"data_through":"2026-11-01T12:01:00Z","selector":{"target":"EventJob"},
 			"stats":{"count":4,"sum":90000,"avg":22500,"error_count":1,"error_rate":25},
 			"series":{"count":[3,1],"sum":[60000,30000],"error_count":[1,0]}}`,
-		"GET /api/v1/alerts/13": `{"severity":"urgent","id":13,"kind":"silence","state":"firing","operation":"all traffic",
+		"GET /api/v1/alerts/13": `{"severity":"needs_you","id":13,"kind":"silence","state":"firing","operation":"all traffic",
 			"started_at":"2026-11-01T12:00:00Z","prior_count":12000000,"window_minutes":15,"url":"https://flare.am/a/13"}`,
 		"GET /api/v1/environments/7/alerts": `{` + environmentJSON + `,"alerts":[
-			{"severity":"urgent","id":11,"kind":"fast_burn","state":"firing","namespace":"web","service":"rails","target":"UsersController#show",
+			{"severity":"needs_you","id":11,"kind":"fast_burn","state":"firing","namespace":"web","service":"rails","target":"UsersController#show",
 			 "operation":"UsersController#show","started_at":"2026-11-01T12:00:00Z","slo_target":99.5,"burn_rate":{"1h":14.4,"5m":20.1},
 			 "failure_rate":{"1h":0.072},"url":"https://flare.am/a/11"},
-			{"severity":"heads_up","id":12,"kind":"new_error","state":"reported","started_at":"2026-11-01T11:00:00Z","resolved_at":null,
+			{"severity":"worth_a_look","id":12,"kind":"new_error","state":"reported","started_at":"2026-11-01T11:00:00Z","resolved_at":null,
 			 "error":{"id":42},"url":"https://flare.am/a/12"}],"pagination":{"next":null}}`,
-		"GET /api/v1/alerts/11": `{"severity":"urgent","id":11,"kind":"fast_burn","state":"resolved","operation":"UsersController#show",
+		"GET /api/v1/alerts/11": `{"severity":"needs_you","id":11,"kind":"fast_burn","state":"resolved","operation":"UsersController#show",
 			"started_at":"2026-11-01T12:00:00Z","resolved_at":"2026-11-01T12:30:00Z","slo_target":99.5,"burn_rate":{"1h":14.4,"5m":null},
 			"failure_rate":{"1h":0.072},"suspect_change":{"id":1,"revision":"0123456789ab","occurred_at":"2026-11-01T11:55:00Z"},"url":"https://flare.am/a/11"}`,
 		"GET /api/v1/environments/7/alert_policy": `{` + environmentJSON + `,"enabled":true,"level":"balanced","slo_target":99.5,
@@ -90,9 +90,9 @@ func TestEndpointCommandsRenderTables(t *testing.T) {
 		wantErrors string
 	}{
 		{[]string{"integrations", "list", "-e", "7"}, []string{
-			"ID  KIND     NAME     STATE    URGENT  HEADS UP",
-			"3   slack    #alerts  enabled  yes     no",
-			"4   webhook  -        failed   yes     yes"}, ""},
+			"ID  KIND     NAME     STATE    NEEDS YOU  WORTH A LOOK",
+			"3   slack    #alerts  enabled  yes        no",
+			"4   webhook  -        failed   no         yes"}, ""},
 		{[]string{"changes", "list", "-e", "7"}, []string{
 			"Production: 1 deploys in the last 24 hours",
 			"2026-11-01 07:00 EST  0123456 rollback  1m 30s"}, ""},
@@ -141,8 +141,8 @@ func TestEndpointCommandsRenderTables(t *testing.T) {
 			"2026-11-01 07:01 EST  1"}, ""},
 		{[]string{"alerts", "view", "13"}, []string{"Prior count:  12000000 in 15 minutes"}, ""},
 		{[]string{"alerts", "list", "-e", "7"}, []string{
-			"11  2026-11-01 07:00 EST  fast_burn  urgent    firing    UsersController#show",
-			"12  2026-11-01 06:00 EST  new_error  heads_up  reported  error 42"}, ""},
+			"11  2026-11-01 07:00 EST  fast_burn  needs_you     firing    UsersController#show",
+			"12  2026-11-01 06:00 EST  new_error  worth_a_look  reported  error 42"}, ""},
 		{[]string{"alerts", "view", "11"}, []string{
 			"Alert:           11 fast_burn",
 			"Resolved:        2026-11-01 07:30 EST",
