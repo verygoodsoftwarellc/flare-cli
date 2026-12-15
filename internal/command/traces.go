@@ -129,7 +129,8 @@ func newTracesViewCommand(options *rootOptions) *cobra.Command {
 
 // spanLabel is a span's text in `traces view`. An outgoing request's label is
 // its method and host, so like the trace page it becomes the method, response
-// status and URL, falling back to the host when no URL was recorded.
+// status and URL. It keeps the host when no URL was recorded, or when the row
+// collapses requests to that host whose paths may differ.
 func spanLabel(span api.Span) string {
 	label := span.Name
 	if span.Label != "" {
@@ -143,7 +144,7 @@ func spanLabel(span api.Span) string {
 	if span.HTTPStatus != 0 {
 		parts = append(parts, strconv.Itoa(span.HTTPStatus))
 	}
-	if span.URL != "" {
+	if span.URL != "" && span.Count <= 1 {
 		host = span.URL
 	}
 	if host != "" {
