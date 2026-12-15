@@ -236,7 +236,7 @@ type ErrorSummary struct {
 	FailedOperation string   `json:"failed_operation"`
 	URL             string   `json:"url"`
 	// Environment is set on rows listed across every environment.
-	Environment *Environment `json:"environment"`
+	Environment Environment `json:"environment"`
 }
 
 type ErrorsResponse struct {

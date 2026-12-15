@@ -100,11 +100,7 @@ func newErrorsListCommand(options *rootOptions) *cobra.Command {
 					row := []string{fmt.Sprint(item.ID), fmt.Sprint(item.Count), item.ErrorClass,
 						truncate(item.Message, errorMessageWidth), item.Location, localTime(item.LastSeenAt)}
 					if everyEnvironment {
-						environment := ""
-						if item.Environment != nil {
-							environment = item.Environment.Name
-						}
-						row = slices.Insert(row, 1, environment)
+						row = slices.Insert(row, 1, item.Environment.Name)
 					}
 					if showImpact {
 						impact := ""
