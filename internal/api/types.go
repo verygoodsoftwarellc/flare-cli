@@ -42,6 +42,11 @@ type Metric struct {
 	Sum       int64     `json:"sum"`
 	Avg       float64   `json:"avg"`
 	ErrorRate float64   `json:"error_rate"`
+	// UnderMs is the bucket edge 50%, 95% and 99% of measured requests
+	// finished within, keyed "50", "95" and "99", on web and job namespace
+	// rows. It is null when fewer than 90% were measured, and a percent is
+	// null past the last edge.
+	UnderMs map[string]*float64 `json:"under_ms,omitempty"`
 }
 
 type Namespace struct {

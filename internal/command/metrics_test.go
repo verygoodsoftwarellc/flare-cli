@@ -64,3 +64,62 @@ func TestOverviewTableShowsTopOperations(t *testing.T) {
 		t.Fatalf("empty namespace got a section:\n%s", text)
 	}
 }
+
+func TestNamespaceSortsAndShowsWebAndJobByNinetyFifthPercentile(t *testing.T) {
+	fake := newFakeFlare(t, map[string]string{
+		"GET /api/v1/environments/7/namespaces/web/operations": `{` + environmentJSON + `,"namespace":"web","operations":[
+			{"operation":"HomeController#show","impact":10,"count":90,"sum":900,"avg":10,"error_rate":0,"measured":90,"under_ms":{"50":1,"95":2.5,"99":5}},
+			{"operation":"ReportsController#index","impact":60,"count":4,"sum":6000,"avg":1500,"error_rate":0,"measured":4,"under_ms":{"50":1000,"95":300000,"99":null}},
+			{"operation":"ExportsController#create","impact":20,"count":2,"sum":700000,"avg":350000,"error_rate":50,"measured":2,"under_ms":{"50":null,"95":null,"99":null}},
+			{"operation":"LegacyController#index","impact":10,"count":10,"sum":100,"avg":10,"error_rate":0,"measured":0,"under_ms":null}],
+			"pagination":{"next":null,"previous":null}}`,
+		"GET /api/v1/environments/7/namespaces/db/operations": `{` + environmentJSON + `,"namespace":"db","operations":[
+			{"operation":"users SELECT","impact":100,"count":3,"sum":30,"avg":10,"error_rate":0}],"pagination":{"next":null,"previous":null}}`,
+	})
+
+	output, _, err := runCLI(t, "metrics", "namespace", "-e", "7", "-n", "web", "--sort", "under_95")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fake.last(t).query.Get("sort"); got != "under_95" {
+		t.Fatalf("sort = %q, want under_95", got)
+	}
+	want := "OPERATION                 COUNT  SUM    AVG     95% UNDER  ERROR   IMPACT\n" +
+		"HomeController#show       90     900ms  10ms    2.5ms      0.00%   10.0%\n" +
+		"ReportsController#index   4      6.0s   1.5s    5m         0.00%   60.0%\n" +
+		"ExportsController#create  2      11.7m  350.0s  over 5m    50.00%  20.0%\n" +
+		"LegacyController#index    10     100ms  10ms               0.00%   10.0%\n"
+	if output != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", output, want)
+	}
+
+	if _, _, err := runCLI(t, "metrics", "namespace", "-e", "7", "-n", "job", "--sort", "under_95"); err != nil {
+		t.Fatal(err)
+	}
+	if got := fake.last(t).query.Get("sort"); got != "under_95" {
+		t.Fatalf("job sort = %q, want under_95", got)
+	}
+
+	fake.mutex.Lock()
+	sent := len(fake.requests)
+	fake.mutex.Unlock()
+	assertRejected(t, []string{"metrics", "namespace", "-e", "7", "-n", "db", "--sort", "under_95"}, "under_95 sorts web and job operations only")
+	assertRejected(t, []string{"metrics", "namespace", "-e", "7", "-n", "web", "--sort", "fastest"}, "sort must be one of count, sum, avg, error_rate, slow, slo, impact, under_95")
+	assertRejected(t, []string{"metrics", "overview", "-e", "7", "--sort", "under_95"}, "sort must be one of")
+	fake.mutex.Lock()
+	rejected := fake.requests[sent:]
+	fake.mutex.Unlock()
+	if len(rejected) != 0 {
+		t.Fatalf("rejected sorts still reached Flare: %+v", rejected)
+	}
+
+	output, _, err = runCLI(t, "metrics", "namespace", "-e", "7", "-n", "db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = "OPERATION     COUNT  SUM   AVG   ERROR  IMPACT\n" +
+		"users SELECT  3      30ms  10ms  0.00%  100.0%\n"
+	if output != want {
+		t.Fatalf("db table changed, got:\n%s\nwant:\n%s", output, want)
+	}
+}
