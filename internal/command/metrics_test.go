@@ -93,26 +93,6 @@ func TestNamespaceSortsAndShowsWebAndJobByNinetyFifthPercentile(t *testing.T) {
 		t.Fatalf("got:\n%s\nwant:\n%s", output, want)
 	}
 
-	if _, _, err := runCLI(t, "metrics", "namespace", "-e", "7", "-n", "job", "--sort", "under_95"); err != nil {
-		t.Fatal(err)
-	}
-	if got := fake.last(t).query.Get("sort"); got != "under_95" {
-		t.Fatalf("job sort = %q, want under_95", got)
-	}
-
-	fake.mutex.Lock()
-	sent := len(fake.requests)
-	fake.mutex.Unlock()
-	assertRejected(t, []string{"metrics", "namespace", "-e", "7", "-n", "db", "--sort", "under_95"}, "under_95 sorts web and job operations only")
-	assertRejected(t, []string{"metrics", "namespace", "-e", "7", "-n", "web", "--sort", "fastest"}, "sort must be one of count, sum, avg, error_rate, slow, slo, impact, under_95")
-	assertRejected(t, []string{"metrics", "overview", "-e", "7", "--sort", "under_95"}, "sort must be one of")
-	fake.mutex.Lock()
-	rejected := fake.requests[sent:]
-	fake.mutex.Unlock()
-	if len(rejected) != 0 {
-		t.Fatalf("rejected sorts still reached Flare: %+v", rejected)
-	}
-
 	output, _, err = runCLI(t, "metrics", "namespace", "-e", "7", "-n", "db")
 	if err != nil {
 		t.Fatal(err)

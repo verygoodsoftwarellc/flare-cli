@@ -21,12 +21,9 @@ var (
 	querySorts   = []string{"count", "sum", "avg", "error_rate", "slow", "slo"}
 	sorts        = append(slices.Clone(querySorts), "impact")
 	directions   = []string{"asc", "desc"}
-
-	// Web and job operations carry latency buckets, so their namespace table
-	// also ranks by under_95: the edge 95% of measured requests finished
-	// within, then the share slower than it.
-	latencyNamespaces = []string{"web", "job"}
-	namespaceSorts    = append(slices.Clone(sorts), "under_95")
+	// under_95 ranks web and job operations by the edge 95% of measured
+	// requests finished within, then the share slower than it.
+	namespaceSorts = append(slices.Clone(sorts), "under_95")
 )
 
 const (
@@ -396,13 +393,12 @@ func newNamespaceCommand(options *rootOptions) *cobra.Command {
 		Long: "The Flare namespace page's operations table. Web and job tables add 95% UNDER, the bucket edge 95% of " +
 			"measured requests finished within; it is blank when fewer than 90% of requests were measured.",
 		RunE: func(command *cobra.Command, _ []string) error {
-			latency := slices.Contains(latencyNamespaces, scope.Namespace)
-			var under95 error
-			if sort == "under_95" && !latency {
-				under95 = errors.New("under_95 sorts web and job operations only")
-			}
-			if err := errors.Join(scope.validate(true), oneOf("sort", sort, namespaceSorts), under95, page.validate()); err != nil {
+			if err := errors.Join(scope.validate(true), oneOf("sort", sort, namespaceSorts), page.validate()); err != nil {
 				return err
+			}
+			latency := slices.Contains(operationNamespaces, scope.Namespace)
+			if sort == "under_95" && !latency {
+				return errors.New("under_95 sorts web and job operations only")
 			}
 			query := scope.values()
 			query.Set("sort", sort)
