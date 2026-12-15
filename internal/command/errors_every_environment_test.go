@@ -32,9 +32,9 @@ func TestErrorsListWithoutEnvironmentListsEveryEnvironment(t *testing.T) {
 	}
 	for _, line := range []string{
 		"Every environment: unresolved errors in the last 24 hours, by count (unresolved 3, resolving 0, resolved 5, ignored 1)",
-		"ID  ENVIRONMENT  COUNT  CLASS          MESSAGE            LOCATION               LAST SEEN",
-		"42  Production   17     NoMethodError  undefined method   app/models/user.rb:12  2026-11-01 07:00 EST",
-		"43  Staging      2      Timeout        execution expired  app/jobs/sync.rb:4     2026-11-01 07:00 EST",
+		"ID  ENVIRONMENT     COUNT  CLASS          MESSAGE            LOCATION               LAST SEEN",
+		"42  Production (7)  17     NoMethodError  undefined method   app/models/user.rb:12  2026-11-01 07:00 EST",
+		"43  Staging (8)     2      Timeout        execution expired  app/jobs/sync.rb:4     2026-11-01 07:00 EST",
 	} {
 		if !strings.Contains(output, line) {
 			t.Errorf("output missing %q:\n%s", line, output)

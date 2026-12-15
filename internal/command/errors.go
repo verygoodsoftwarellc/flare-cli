@@ -44,7 +44,7 @@ func newErrorsListCommand(options *rootOptions) *cobra.Command {
 			"last_seen (latest) or first_seen (newest). --operation narrows to " +
 			"errors raised in one request or job, using a web target or job class from `metrics namespace` (e.g. " +
 			"UsersController#show or EventJob), ranked by count there, one page. Leave out -e to list the errors of " +
-			"every environment you can read that tracks errors, with an ENVIRONMENT column; --operation needs -e. " +
+			"every environment you can read that tracks errors, with an ENVIRONMENT column (name and ID); --operation needs -e. " +
 			"Read one with `errors view`.",
 		RunE: func(command *cobra.Command, _ []string) error {
 			everyEnvironment := !command.Flags().Changed("environment")
@@ -100,7 +100,7 @@ func newErrorsListCommand(options *rootOptions) *cobra.Command {
 					row := []string{fmt.Sprint(item.ID), fmt.Sprint(item.Count), item.ErrorClass,
 						truncate(item.Message, errorMessageWidth), item.Location, localTime(item.LastSeenAt)}
 					if everyEnvironment {
-						row = slices.Insert(row, 1, item.Environment.Name)
+						row = slices.Insert(row, 1, fmt.Sprintf("%s (%d)", item.Environment.Name, item.Environment.ID))
 					}
 					if showImpact {
 						impact := ""
