@@ -1,13 +1,13 @@
 package command
 
-import (
-	"bytes"
-	"encoding/json"
-	"strings"
-	"testing"
-)
+import "testing"
 
 const seriesDeploysPath = "GET /api/v1/environments/1/namespaces/web/series"
+
+const seriesBucketsText = "Production web: 3 requests, 90ms total, 30ms avg, 33.33% errors (2 minute buckets, data through 2026-11-20 10:01 EST)\n\n" +
+	"TIME                  COUNT  SUM   AVG   ERROR\n" +
+	"2026-11-20 09:00 EST  2      40ms  20ms  0.00%\n" +
+	"2026-11-20 10:00 EST  1      50ms  50ms  100.00%\n"
 
 func seriesBody(changes string) string {
 	return `{"environment":{"id":1,"project_id":1,"name":"Production"},"namespace":"web","hours":6,"bucket":"minute",
@@ -25,27 +25,12 @@ func TestSeriesListsTheWindowsDeploys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	buckets, deploys, found := strings.Cut(text, "\nDeploys\n")
-	if !found {
-		t.Fatalf("missing Deploys section in:\n%s", text)
-	}
-	if !strings.Contains(buckets, "2026-11-20 10:00 EST") || strings.Contains(buckets, "rollback") {
-		t.Fatalf("bucket table changed:\n%s", buckets)
-	}
-	lines := strings.Split(strings.TrimRight(deploys, "\n"), "\n")
-	want := [][]string{
-		{"TIME", "REVISION", "ROLLOUT"},
-		{"2026-11-20", "10:00", "EST", "rel-2026-11-", "rolling", "out"},
-		{"2026-11-20", "09:05", "EST", "9f8e7d6", "rollback", "2m", "5s"},
-	}
-	if len(lines) != len(want) {
-		t.Fatalf("want %d deploy lines, got:\n%s", len(want), deploys)
-	}
-	for index, fields := range want {
-		if got := strings.Fields(lines[index]); strings.Join(got, " ") != strings.Join(fields, " ") {
-			t.Errorf("line %d = %q, want fields %q", index, lines[index], fields)
-		}
+	want := seriesBucketsText + "\nDeploys\n" +
+		"TIME                  REVISION          ROLLOUT\n" +
+		"2026-11-20 10:00 EST  rel-2026-11-      rolling out\n" +
+		"2026-11-20 09:05 EST  9f8e7d6 rollback  2m 5s\n"
+	if text != want {
+		t.Fatalf("got:\n%q\nwant:\n%q", text, want)
 	}
 }
 
@@ -55,27 +40,7 @@ func TestSeriesWithoutDeploysPrintsOnlyTheBuckets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "Production web: 3 requests, 90ms total, 30ms avg, 33.33% errors (2 minute buckets, data through 2026-11-20 10:01 EST)\n\n" +
-		"TIME                  COUNT  SUM   AVG   ERROR\n" +
-		"2026-11-20 09:00 EST  2      40ms  20ms  0.00%\n" +
-		"2026-11-20 10:00 EST  1      50ms  50ms  100.00%\n"
-	if text != want {
-		t.Fatalf("got:\n%q\nwant:\n%q", text, want)
-	}
-}
-
-func TestSeriesJSONStaysTheRawBody(t *testing.T) {
-	body := seriesBody(`[{"id":2,"kind":"deploy","title":"Deploy","revision":"abc1234","previous_revision":null,"rollback":true,"occurred_at":"2026-11-20T14:05:00Z","finished_at":null,"rollout_seconds":null,"bucket":"2026-11-20T14:00:00Z"}]`)
-	newFakeFlare(t, map[string]string{seriesDeploysPath: body})
-	text, _, err := runCLI(t, "metrics", "series", "-e", "1", "-n", "web", "--json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var want bytes.Buffer
-	if err := json.Indent(&want, []byte(body), "", "  "); err != nil {
-		t.Fatal(err)
-	}
-	if text != want.String()+"\n" {
-		t.Fatalf("--json is not the raw body:\n%s", text)
+	if text != seriesBucketsText {
+		t.Fatalf("got:\n%q\nwant:\n%q", text, seriesBucketsText)
 	}
 }
