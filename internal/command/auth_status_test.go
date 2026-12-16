@@ -10,7 +10,6 @@ import (
 func TestAuthStatusNamesTheTokenItUsed(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	fake := newFakeFlare(t, nil)
 	path, err := config.Path()
 	if err != nil {
 		t.Fatal(err)
@@ -27,6 +26,7 @@ func TestAuthStatusNamesTheTokenItUsed(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			keyring.MockInit()
+			fake := newFakeFlare(t, nil)
 			t.Setenv("FLARE_TOKEN", "")
 			if test.stored == "keyring" {
 				settings, err := config.Load("")
