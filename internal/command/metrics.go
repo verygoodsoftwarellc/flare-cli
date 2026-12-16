@@ -458,11 +458,12 @@ func newQueryCommand(options *rootOptions) *cobra.Command {
 			"groups by " + strings.Join(querySorts, ", ") + "; and optionally attach a series to the total and to each " +
 			"group. The other metrics commands are presets of this one. " + windowHelp + " " + dimensionHelp,
 		RunE: func(command *cobra.Command, _ []string) error {
+			groups := strings.Join(groupBy, ",")
 			maxLimit := maxQueryLimit
 			if series {
 				maxLimit = maxSeriesLimit
 			}
-			if err := errors.Join(scope.validate(false), selector.validate(), validGroupBy(groupBy), oneOf("sort", sort, querySorts),
+			if err := errors.Join(scope.validate(false), selector.validate(), validGroupBy(groups), oneOf("sort", sort, querySorts),
 				oneOf("direction", direction, directions), inRange("limit", limit, 1, maxLimit)); err != nil {
 				return err
 			}
@@ -481,7 +482,7 @@ func newQueryCommand(options *rootOptions) *cobra.Command {
 			query.Set("direction", direction)
 			query.Set("limit", strconv.Itoa(limit))
 			if len(groupBy) > 0 {
-				query.Set("group_by", strings.Join(groupBy, ","))
+				query.Set("group_by", groups)
 			}
 			if series {
 				query.Set("series", "true")
@@ -505,14 +506,15 @@ func newQueryCommand(options *rootOptions) *cobra.Command {
 	return command
 }
 
-// validGroupBy reads --group-by the way the server reads group_by: split on
-// commas, trimmed, blanks dropped.
-func validGroupBy(groupBy []string) error {
-	for _, dimension := range strings.Split(strings.Join(groupBy, ","), ",") {
-		if dimension = strings.TrimSpace(dimension); dimension != "" {
-			if err := oneOf("group-by", dimension, dimensions); err != nil {
-				return err
-			}
+// validGroupBy parses group_by as the server does, so nothing it accepts is
+// rejected here.
+func validGroupBy(groups string) error {
+	for _, dimension := range strings.Split(groups, ",") {
+		if dimension = strings.TrimSpace(dimension); dimension == "" {
+			continue
+		}
+		if err := oneOf("group-by", dimension, dimensions); err != nil {
+			return err
 		}
 	}
 	return nil

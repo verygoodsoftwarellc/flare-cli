@@ -26,7 +26,7 @@ func TestMetricsQueryChecksFlagsBeforeCallingFlare(t *testing.T) {
 	}
 }
 
-func TestMetricsQuerySendsValidFlagsAsBefore(t *testing.T) {
+func TestMetricsQuerySendsValidFlags(t *testing.T) {
 	fake := newFakeFlare(t, nil)
 	for _, test := range []sentCase{
 		{[]string{"metrics", "query", "-e", "7", "--sort", "slo", "--direction", "asc", "--limit", "100", "--group-by", "service, target,"},
