@@ -126,12 +126,10 @@ type QueryGroup struct {
 	Series *Series `json:"series,omitempty"`
 }
 
-// QueryResponse is the generic GET /api/v1/environments/:environment_id/metrics
-// result. Buckets is present only when series were requested.
+// QueryResponse is the generic GET /api/v1/environments/:environment_id/metrics result.
 type QueryResponse struct {
 	Environment Environment `json:"environment"`
 	Window
-	Buckets     []string     `json:"buckets,omitempty"`
 	GroupBy     []string     `json:"group_by"`
 	Sort        string       `json:"sort"`
 	DataThrough *string      `json:"data_through"`
@@ -166,8 +164,6 @@ type NamespaceResponse struct {
 // RolloutSeconds is null while it is still rolling out, and Bucket, the start
 // of the series bucket it began in, is null when it began before the window.
 type Change struct {
-	ID             int64    `json:"id"`
-	Kind           string   `json:"kind"`
 	Revision       string   `json:"revision"`
 	Rollback       bool     `json:"rollback"`
 	OccurredAt     string   `json:"occurred_at"`
@@ -219,7 +215,6 @@ type ErrorsResponse struct {
 	Hours       int              `json:"hours"`
 	State       string           `json:"state"`
 	Sort        string           `json:"sort"`
-	Operation   *string          `json:"operation"`
 	StateCounts map[string]int64 `json:"state_counts"`
 	Errors      []ErrorSummary   `json:"errors"`
 	Pagination  Pagination       `json:"pagination"`
@@ -272,7 +267,6 @@ type ErrorResponse struct {
 	Environment Environment      `json:"environment"`
 	Error       ErrorDetail      `json:"error"`
 	Hours       int              `json:"hours"`
-	Bucket      string           `json:"bucket"`
 	Operations  []ErrorOperation `json:"operations"`
 	Samples     []ErrorSample    `json:"samples"`
 	Sample      *ErrorOccurrence `json:"sample"`
