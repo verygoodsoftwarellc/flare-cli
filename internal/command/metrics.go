@@ -507,10 +507,11 @@ func newQueryCommand(options *rootOptions) *cobra.Command {
 }
 
 // validGroupBy parses group_by as the server does, so nothing it accepts is
-// rejected here.
+// rejected here. The cutset is Ruby's String#strip whitespace, which unlike
+// strings.TrimSpace leaves non-ASCII spaces in place.
 func validGroupBy(groups string) error {
 	for _, dimension := range strings.Split(groups, ",") {
-		if dimension = strings.TrimSpace(dimension); dimension == "" {
+		if dimension = strings.Trim(dimension, " \t\n\v\f\r"); dimension == "" {
 			continue
 		}
 		if err := oneOf("group-by", dimension, dimensions); err != nil {

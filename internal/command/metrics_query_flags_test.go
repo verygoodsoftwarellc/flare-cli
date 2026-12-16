@@ -18,6 +18,7 @@ func TestMetricsQueryChecksFlagsBeforeCallingFlare(t *testing.T) {
 		{[]string{"--limit", "26", "--series", "--json"}, "limit must be between 1 and 25"},
 		{[]string{"--group-by", "host"}, "group-by must be one of namespace, service, target, operation"},
 		{[]string{"--group-by", "service,Target"}, "group-by must be one of namespace, service, target, operation"},
+		{[]string{"--group-by", "\u00a0target"}, "group-by must be one of namespace, service, target, operation"},
 	} {
 		assertRejected(t, append([]string{"metrics", "query", "-e", "7"}, test.args...), test.want)
 	}
