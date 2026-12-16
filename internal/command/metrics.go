@@ -458,7 +458,12 @@ func newQueryCommand(options *rootOptions) *cobra.Command {
 			"groups by " + strings.Join(querySorts, ", ") + "; and optionally attach a series to the total and to each " +
 			"group. The other metrics commands are presets of this one. " + windowHelp + " " + dimensionHelp,
 		RunE: func(command *cobra.Command, _ []string) error {
-			if err := errors.Join(scope.validate(false), selector.validate()); err != nil {
+			maxLimit := maxQueryLimit
+			if series {
+				maxLimit = maxSeriesLimit
+			}
+			if err := errors.Join(scope.validate(false), selector.validate(), validGroupBy(groupBy), oneOf("sort", sort, querySorts),
+				oneOf("direction", direction, directions), inRange("limit", limit, 1, maxLimit)); err != nil {
 				return err
 			}
 			if series && !options.json {
@@ -498,6 +503,19 @@ func newQueryCommand(options *rootOptions) *cobra.Command {
 	command.Flags().BoolVar(&series, "series", false, "attach a bucketed series to the total and each group (requires --json)")
 	command.Flags().IntVar(&minCount, "min-count", 0, "ignore groups with fewer requests (useful with --sort error_rate)")
 	return command
+}
+
+// validGroupBy reads --group-by the way the server reads group_by: split on
+// commas, trimmed, blanks dropped.
+func validGroupBy(groupBy []string) error {
+	for _, dimension := range strings.Split(strings.Join(groupBy, ","), ",") {
+		if dimension = strings.TrimSpace(dimension); dimension != "" {
+			if err := oneOf("group-by", dimension, dimensions); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func writeQuery(options *rootOptions, response api.QueryResponse) error {
