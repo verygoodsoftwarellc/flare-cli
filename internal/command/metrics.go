@@ -153,6 +153,15 @@ func impactCell(impact *float64) string {
 	return fmt.Sprintf("%.1f%%", *impact)
 }
 
+var sloColumns = map[string]string{"slow": "SLOW", "slo": "FAILED OR SLOW"}
+
+func sloCell(sort string, rates api.SloRates) string {
+	if sort == "slo" {
+		return fmt.Sprintf("%.2f%%", rates.SloFailureRate)
+	}
+	return fmt.Sprintf("%.2f%%", rates.SlowRate)
+}
+
 func operationRow(name string, count, sum int64, avg, errorRate float64, impact *float64) []string {
 	return append(append([]string{name}, statsCells(count, sum, avg, errorRate)...), impactCell(impact))
 }
@@ -333,7 +342,14 @@ func writeOverviews(options *rootOptions, response api.OverviewsResponse, sort s
 				continue
 			}
 			fmt.Fprintf(options.output, "\n%s %s: top operations by %s\n", overview.Environment.Name, namespace.Namespace, sort)
-			if err := writeTable(options.output, operationHeader, metricRows(namespace.Operations)); err != nil {
+			header, rows := operationHeader, metricRows(namespace.Operations)
+			if column, ok := sloColumns[sort]; ok {
+				header = append(slices.Clone(header), column)
+				for index, operation := range namespace.Operations {
+					rows[index] = append(rows[index], sloCell(sort, operation.SloRates))
+				}
+			}
+			if err := writeTable(options.output, header, rows); err != nil {
 				return err
 			}
 		}
@@ -512,13 +528,21 @@ func writeQuery(options *rootOptions, response api.QueryResponse) error {
 		header = append(header, strings.ToUpper(dimension))
 	}
 	header = append(append(header, statsHeader...), "IMPACT")
+	column, slo := sloColumns[response.Sort]
+	if slo {
+		header = append(header, column)
+	}
 	rows := make([][]string, 0, len(response.Groups))
 	for _, group := range response.Groups {
 		row := []string{group.Label}
 		for _, dimension := range response.GroupBy {
 			row = append(row, selectorValue(group.Selector, dimension))
 		}
-		rows = append(rows, append(append(row, statsCells(group.Count, group.Sum, group.Avg, group.ErrorRate)...), impactCell(group.Impact)))
+		row = append(append(row, statsCells(group.Count, group.Sum, group.Avg, group.ErrorRate)...), impactCell(group.Impact))
+		if slo {
+			row = append(row, sloCell(response.Sort, group.SloRates))
+		}
+		rows = append(rows, row)
 	}
 	return writeTable(options.output, header, rows)
 }

@@ -34,7 +34,16 @@ type Selector struct {
 	Operation string `json:"operation,omitempty"`
 }
 
+// SloRates are percentages of calls measured against the latency SLO:
+// SlowRate were slower than it without failing, SloFailureRate failed or were
+// slow.
+type SloRates struct {
+	SlowRate       float64 `json:"slow_rate"`
+	SloFailureRate float64 `json:"slo_failure_rate"`
+}
+
 type Metric struct {
+	SloRates
 	Operation string    `json:"operation,omitempty"`
 	Selector  *Selector `json:"selector,omitempty"`
 	Impact    float64   `json:"impact"`
@@ -74,6 +83,7 @@ type Overview struct {
 
 // Stats are totals over a window: sum and avg in milliseconds, error_rate a percentage.
 type Stats struct {
+	SloRates
 	Count      int64   `json:"count"`
 	Sum        int64   `json:"sum"`
 	Avg        float64 `json:"avg"`
