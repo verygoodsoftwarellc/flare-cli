@@ -197,11 +197,30 @@ func Path() (string, error) {
 	return filepath.Join(directory, "flare", "config.json"), nil
 }
 
-func (config *Config) TokenValue() (string, error) {
-	if token := os.Getenv("FLARE_TOKEN"); token != "" {
-		return token, nil
+type TokenSource int
+
+const (
+	TokenFromEnvironment TokenSource = iota
+	TokenFromFile
+	TokenFromKeyring
+)
+
+// TokenSource says where TokenValue looks for the token.
+func (config *Config) TokenSource() TokenSource {
+	switch {
+	case os.Getenv("FLARE_TOKEN") != "":
+		return TokenFromEnvironment
+	case config.TokenBackend == tokenBackendFile:
+		return TokenFromFile
 	}
-	if config.TokenBackend == tokenBackendFile {
+	return TokenFromKeyring
+}
+
+func (config *Config) TokenValue() (string, error) {
+	switch config.TokenSource() {
+	case TokenFromEnvironment:
+		return os.Getenv("FLARE_TOKEN"), nil
+	case TokenFromFile:
 		if config.Token != "" && config.TokenAPIURL == config.APIURL {
 			return config.Token, nil
 		}
