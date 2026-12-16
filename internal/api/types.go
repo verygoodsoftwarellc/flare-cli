@@ -83,7 +83,6 @@ type Overview struct {
 
 // Stats are totals over a window: sum and avg in milliseconds, error_rate a percentage.
 type Stats struct {
-	SloRates
 	Count      int64   `json:"count"`
 	Sum        int64   `json:"sum"`
 	Avg        float64 `json:"avg"`
@@ -137,6 +136,7 @@ type QueryGroup struct {
 	Selector Selector `json:"selector"`
 	Label    string   `json:"label"`
 	Stats
+	SloRates
 	Series *Series `json:"series,omitempty"`
 }
 

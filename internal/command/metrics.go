@@ -153,13 +153,23 @@ func impactCell(impact *float64) string {
 	return fmt.Sprintf("%.1f%%", *impact)
 }
 
-var sloColumns = map[string]string{"slow": "SLOW", "slo": "FAILED OR SLOW"}
-
-func sloCell(sort string, rates api.SloRates) string {
-	if sort == "slo" {
-		return fmt.Sprintf("%.2f%%", rates.SloFailureRate)
+// withSloColumn adds the rate --sort slow or slo ranks by, which no other
+// column shows.
+func withSloColumn(sort string, header []string, rows [][]string, rates func(row int) api.SloRates) ([]string, [][]string) {
+	var column string
+	var rate func(api.SloRates) float64
+	switch sort {
+	case "slow":
+		column, rate = "SLOW", func(slo api.SloRates) float64 { return slo.SlowRate }
+	case "slo":
+		column, rate = "FAILED OR SLOW", func(slo api.SloRates) float64 { return slo.SloFailureRate }
+	default:
+		return header, rows
 	}
-	return fmt.Sprintf("%.2f%%", rates.SlowRate)
+	for index := range rows {
+		rows[index] = append(rows[index], fmt.Sprintf("%.2f%%", rate(rates(index))))
+	}
+	return append(slices.Clone(header), column), rows
 }
 
 func operationRow(name string, count, sum int64, avg, errorRate float64, impact *float64) []string {
@@ -342,13 +352,9 @@ func writeOverviews(options *rootOptions, response api.OverviewsResponse, sort s
 				continue
 			}
 			fmt.Fprintf(options.output, "\n%s %s: top operations by %s\n", overview.Environment.Name, namespace.Namespace, sort)
-			header, rows := operationHeader, metricRows(namespace.Operations)
-			if column, ok := sloColumns[sort]; ok {
-				header = append(slices.Clone(header), column)
-				for index, operation := range namespace.Operations {
-					rows[index] = append(rows[index], sloCell(sort, operation.SloRates))
-				}
-			}
+			header, rows := withSloColumn(sort, operationHeader, metricRows(namespace.Operations), func(row int) api.SloRates {
+				return namespace.Operations[row].SloRates
+			})
 			if err := writeTable(options.output, header, rows); err != nil {
 				return err
 			}
@@ -528,21 +534,14 @@ func writeQuery(options *rootOptions, response api.QueryResponse) error {
 		header = append(header, strings.ToUpper(dimension))
 	}
 	header = append(append(header, statsHeader...), "IMPACT")
-	column, slo := sloColumns[response.Sort]
-	if slo {
-		header = append(header, column)
-	}
 	rows := make([][]string, 0, len(response.Groups))
 	for _, group := range response.Groups {
 		row := []string{group.Label}
 		for _, dimension := range response.GroupBy {
 			row = append(row, selectorValue(group.Selector, dimension))
 		}
-		row = append(append(row, statsCells(group.Count, group.Sum, group.Avg, group.ErrorRate)...), impactCell(group.Impact))
-		if slo {
-			row = append(row, sloCell(response.Sort, group.SloRates))
-		}
-		rows = append(rows, row)
+		rows = append(rows, append(append(row, statsCells(group.Count, group.Sum, group.Avg, group.ErrorRate)...), impactCell(group.Impact)))
 	}
+	header, rows = withSloColumn(response.Sort, header, rows, func(row int) api.SloRates { return response.Groups[row].SloRates })
 	return writeTable(options.output, header, rows)
 }
