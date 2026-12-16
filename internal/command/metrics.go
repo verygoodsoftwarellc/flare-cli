@@ -419,7 +419,7 @@ func newSeriesCommand(options *rootOptions) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "series",
 		Short: "Time series for a namespace or one operation",
-		Long: "Mirror of the Flare operation page: stats and one row per bucket (count, sum, avg, error rate). " +
+		Long: "Mirror of the Flare operation page: stats, one row per bucket (count, sum, avg, error rate), and the window's deploys. " +
 			windowHelp + " Narrow to one operation with the selector fields shown by `flare-cli metrics namespace --json`.",
 		RunE: func(command *cobra.Command, _ []string) error {
 			if err := errors.Join(scope.validate(true), selector.validate()); err != nil {
@@ -435,7 +435,14 @@ func newSeriesCommand(options *rootOptions) *cobra.Command {
 				fmt.Fprintf(options.output, "%s %s: %s (%d %s buckets, %s)\n\n",
 					response.Environment.Name, response.Namespace, statsSummary(response.Stats),
 					len(response.Buckets), response.Bucket, dataThrough(response.DataThrough, response.Bucket))
-				return writeTable(options.output, append([]string{"TIME"}, statsHeader...), rows)
+				if err := writeTable(options.output, append([]string{"TIME"}, statsHeader...), rows); err != nil {
+					return err
+				}
+				if len(response.Changes) == 0 {
+					return nil
+				}
+				fmt.Fprintln(options.output, "\nDeploys")
+				return writeTable(options.output, deployHeader, deployRows(response.Changes))
 			})
 		},
 	}
