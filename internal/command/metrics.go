@@ -153,6 +153,25 @@ func impactCell(impact *float64) string {
 	return fmt.Sprintf("%.1f%%", *impact)
 }
 
+// withSloColumn adds the rate --sort slow or slo ranks by, which no other
+// column shows.
+func withSloColumn(sort string, header []string, rows [][]string, rates func(row int) api.SloRates) ([]string, [][]string) {
+	var column string
+	var rate func(api.SloRates) float64
+	switch sort {
+	case "slow":
+		column, rate = "SLOW", func(slo api.SloRates) float64 { return slo.SlowRate }
+	case "slo":
+		column, rate = "FAILED OR SLOW", func(slo api.SloRates) float64 { return slo.SloFailureRate }
+	default:
+		return header, rows
+	}
+	for index := range rows {
+		rows[index] = append(rows[index], fmt.Sprintf("%.2f%%", rate(rates(index))))
+	}
+	return append(slices.Clone(header), column), rows
+}
+
 func operationRow(name string, count, sum int64, avg, errorRate float64, impact *float64) []string {
 	return append(append([]string{name}, statsCells(count, sum, avg, errorRate)...), impactCell(impact))
 }
@@ -333,7 +352,10 @@ func writeOverviews(options *rootOptions, response api.OverviewsResponse, sort s
 				continue
 			}
 			fmt.Fprintf(options.output, "\n%s %s: top operations by %s\n", overview.Environment.Name, namespace.Namespace, sort)
-			if err := writeTable(options.output, operationHeader, metricRows(namespace.Operations)); err != nil {
+			header, rows := withSloColumn(sort, operationHeader, metricRows(namespace.Operations), func(row int) api.SloRates {
+				return namespace.Operations[row].SloRates
+			})
+			if err := writeTable(options.output, header, rows); err != nil {
 				return err
 			}
 		}
@@ -520,5 +542,6 @@ func writeQuery(options *rootOptions, response api.QueryResponse) error {
 		}
 		rows = append(rows, append(append(row, statsCells(group.Count, group.Sum, group.Avg, group.ErrorRate)...), impactCell(group.Impact)))
 	}
+	header, rows = withSloColumn(response.Sort, header, rows, func(row int) api.SloRates { return response.Groups[row].SloRates })
 	return writeTable(options.output, header, rows)
 }
