@@ -66,6 +66,7 @@ Series use minute buckets for 1h and 6h windows, hour buckets for 24h to 168h, a
 flare-cli changes list --environment 789 --hours 168
 flare-cli errors list --environment 789 --sort last_seen
 flare-cli errors list --environment 789 --sort impact
+flare-cli errors list --sort last_seen
 flare-cli errors view 42
 flare-cli traces list --environment 789 --namespace web --target UsersController#show
 flare-cli traces view 1234
@@ -74,7 +75,7 @@ flare-cli trace-rules list --environment 789
 flare-cli trace-rules view 56
 ```
 
-`errors list` is the environment's Errors page, filtered with `--state` and `--operation`; `errors view` adds the operations an error raised in and its latest occurrence with a backtrace. `traces view` prints a trace's spans in tree order. `trace-rules create` starts capturing traces for up to an hour (leave out `--namespace` and `--target` and Flare picks the operations); `extend` and `stop` change a rule. Starting, extending and stopping need the `traces:write` scope. Paged lists print the `--cursor` for the next page on stderr.
+`errors list` is the environment's Errors page, filtered with `--state` and `--operation`; leave out `--environment` to list every environment you can read that tracks errors, each row with its environment (`--operation` needs `--environment`). `errors view` adds the operations an error raised in and its latest occurrence with a backtrace. `traces view` prints a trace's spans in tree order. `trace-rules create` starts capturing traces for up to an hour (leave out `--namespace` and `--target` and Flare picks the operations); `extend` and `stop` change a rule. Starting, extending and stopping need the `traces:write` scope. Paged lists print the `--cursor` for the next page on stderr.
 
 Add `--json` to any data command to print the API's response as it was sent, pretty-printed.
 

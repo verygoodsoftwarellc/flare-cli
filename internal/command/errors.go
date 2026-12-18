@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -36,17 +37,27 @@ func newErrorsListCommand(options *rootOptions) *cobra.Command {
 	var page pageFlags
 	command := &cobra.Command{
 		Use:   "list",
-		Short: "List the errors an environment recorded in a window",
+		Short: "List the errors an environment, or every environment, recorded in a window",
 		Long: "One row per distinct error, as on the environment's Errors page: its class, message, location, the " +
 			"operation it first raised in, and its events in the window. --state filters (the header counts each " +
 			"state); --sort is count (most events), impact (highest share of an operation's traffic affected, needs metrics:read), " +
 			"last_seen (latest) or first_seen (newest). --operation narrows to " +
 			"errors raised in one request or job, using a web target or job class from `metrics namespace` (e.g. " +
-			"UsersController#show or EventJob), ranked by count there, one page. Read one with `errors view`.",
+			"UsersController#show or EventJob), ranked by count there, one page. Leave out -e to list the errors of " +
+			"every environment you can read that tracks errors, with an ENVIRONMENT column (name and ID); --operation needs -e. " +
+			"Read one with `errors view`.",
 		RunE: func(command *cobra.Command, _ []string) error {
-			if err := errors.Join(scope.validate(false), oneOf("state", state, errorStates), oneOf("sort", sort, errorSorts),
+			everyEnvironment := !command.Flags().Changed("environment")
+			scoped := scope.validate(false)
+			if everyEnvironment {
+				scoped = validHours(scope.Hours)
+			}
+			if err := errors.Join(scoped, oneOf("state", state, errorStates), oneOf("sort", sort, errorSorts),
 				maxLength("operation", operation), page.validate()); err != nil {
 				return err
+			}
+			if operation != "" && everyEnvironment {
+				return errors.New("operation needs --environment")
 			}
 			if operation != "" && sort != "count" {
 				return errors.New("operation only sorts by count")
@@ -58,18 +69,29 @@ func newErrorsListCommand(options *rootOptions) *cobra.Command {
 				query.Set("operation", operation)
 			}
 			page.apply(query)
-			return show(command.Context(), options, get(scope.environmentPath("/errors"), query), func(response api.ErrorsResponse) error {
+			path := "/api/v1/errors"
+			if !everyEnvironment {
+				path = scope.environmentPath("/errors")
+			}
+			return show(command.Context(), options, get(path, query), func(response api.ErrorsResponse) error {
 				counts := make([]string, 0, len(errorStates))
 				for _, name := range errorStates {
 					counts = append(counts, fmt.Sprintf("%s %d", name, response.StateCounts[name]))
 				}
-				summary := fmt.Sprintf("%s: %s errors in the last %d hours", response.Environment.Name, response.State, response.Hours)
+				name := response.Environment.Name
+				if everyEnvironment {
+					name = "Every environment"
+				}
+				summary := fmt.Sprintf("%s: %s errors in the last %d hours", name, response.State, response.Hours)
 				if response.Sort != "" {
 					summary += ", by " + response.Sort
 				}
 				fmt.Fprintf(options.output, "%s (%s)\n\n", summary, strings.Join(counts, ", "))
 				showImpact := response.Sort == "impact"
 				header := []string{"ID", "COUNT", "CLASS", "MESSAGE", "LOCATION", "LAST SEEN"}
+				if everyEnvironment {
+					header = slices.Insert(header, 1, "ENVIRONMENT")
+				}
 				if showImpact {
 					header = append(header, "IMPACT", "AFFECTED OPERATION")
 				}
@@ -77,6 +99,9 @@ func newErrorsListCommand(options *rootOptions) *cobra.Command {
 				for _, item := range response.Errors {
 					row := []string{fmt.Sprint(item.ID), fmt.Sprint(item.Count), item.ErrorClass,
 						truncate(item.Message, errorMessageWidth), item.Location, localTime(item.LastSeenAt)}
+					if everyEnvironment {
+						row = slices.Insert(row, 1, fmt.Sprintf("%s (%d)", item.Environment.Name, item.Environment.ID))
+					}
 					if showImpact {
 						impact := ""
 						if item.FailedPercent != nil {
@@ -92,6 +117,7 @@ func newErrorsListCommand(options *rootOptions) *cobra.Command {
 		},
 	}
 	scope.bindFlags(command, "")
+	command.Flags().Lookup("environment").Usage = "environment ID (leave out for every environment)"
 	command.Flags().StringVar(&state, "state", "unresolved", "errors in state: "+strings.Join(errorStates, ", "))
 	command.Flags().StringVar(&sort, "sort", "count", "sort by "+strings.Join(errorSorts, ", "))
 	command.Flags().StringVar(&operation, "operation", "", "only errors raised in this request or job (e.g. UsersController#show, EventJob)")

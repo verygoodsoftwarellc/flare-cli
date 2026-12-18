@@ -218,6 +218,8 @@ type ErrorSummary struct {
 	FailedPercent   *float64 `json:"failed"`
 	FailedOperation string   `json:"failed_operation"`
 	URL             string   `json:"url"`
+	// Environment is set on rows listed across every environment.
+	Environment Environment `json:"environment"`
 }
 
 type ErrorsResponse struct {
