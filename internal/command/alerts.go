@@ -47,7 +47,7 @@ func newAlertsListCommand(options *rootOptions) *cobra.Command {
 		Use:   "list",
 		Short: "List an environment's alerts, newest first",
 		Long: "Kind is fast_burn (failing now), slow_burn (failing for hours), silence (no traffic), deploy_regression " +
-			"(bad deploy), new_error, or error_regression (a resolved error came back); severity is urgent or heads_up; " +
+			"(bad deploy), new_error, or error_regression (a resolved error came back); severity is needs_you or worth_a_look; " +
 			"state is firing, resolved, or reported (deploy regressions and error alerts, which never resolve). " +
 			"--state filters. Read one with `alerts view`.",
 		RunE: func(command *cobra.Command, _ []string) error {
