@@ -213,14 +213,18 @@ func newAuthCommand(options *rootOptions) *cobra.Command {
 		Use:   "status",
 		Short: "Show authentication status",
 		RunE: func(command *cobra.Command, _ []string) error {
-			client, err := options.client()
+			settings, err := options.config()
+			if err != nil {
+				return err
+			}
+			client, err := options.clientFor(settings)
 			if err != nil {
 				return err
 			}
 			if err := verifyAuthentication(command.Context(), client); err != nil {
 				return err
 			}
-			fmt.Fprintf(options.output, "Authenticated with %s\n", client.BaseURL)
+			fmt.Fprintf(options.output, "Authenticated with %s using %s\n", client.BaseURL, tokenSourceName(settings))
 			return nil
 		},
 	}
@@ -258,6 +262,17 @@ func (options *rootOptions) browserLogin(ctx context.Context, apiURL string) (st
 		return "", "", err
 	}
 	return result.Token, expiryNote(result.ExpiresAt), nil
+}
+
+func tokenSourceName(settings *config.Config) string {
+	switch settings.TokenSource() {
+	case config.TokenFromEnvironment:
+		return "FLARE_TOKEN"
+	case config.TokenFromFile:
+		path, _ := config.Path()
+		return "the token in " + path
+	}
+	return "the token in the OS credential store"
 }
 
 func (options *rootOptions) storeToken(settings *config.Config, token string) error {
