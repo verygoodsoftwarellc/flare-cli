@@ -58,7 +58,7 @@ The metrics commands mirror the Flare web pages. `overview` is the environment p
 
 `metrics query` is the generic form the others are presets of: filter on any of namespace, service, target, and operation, group by any subset of them with `--group-by`, rank with `--sort` and `--direction` (add `--min-count` for rate sorts; `slow` and `slo` add a `SLOW` or `FAILED OR SLOW` column, as they do in `overview`), and attach series with `--series --json`.
 
-Series use minute buckets for 1h and 6h windows, hour buckets for 24h to 168h, and day buckets for 672h. In JSON every series is `{count, sum, error_count}` arrays aligned to the response's `buckets` list; per-bucket averages are `sum / count`.
+Series use minute buckets for 1h and 6h windows, hour buckets for 24h to 168h, and day buckets for 672h. In JSON every series is `{count, sum, error_count}` arrays aligned to the response's `buckets` list; per-bucket averages are `sum / count`. The `series` table lists the window's deploys after the buckets, newest first.
 
 ## Deploys, errors and traces
 
