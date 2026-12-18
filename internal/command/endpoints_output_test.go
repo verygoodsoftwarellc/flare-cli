@@ -134,8 +134,8 @@ func TestEndpointCommandsRenderTables(t *testing.T) {
 			"web        UsersController#show  Keeps up to 5 requests    about 10 minutes  12 slow of 900",
 			"job        EventJob              already active as rule 3"}, ""},
 		{[]string{"metrics", "namespace", "-e", "7", "-n", "web", "--sort", "impact"}, []string{
-			"OPERATION              COUNT  SUM    AVG    ERROR   IMPACT",
-			"UsersController#index  4      400ms  100ms  25.00%  42.5%"}, ""},
+			"OPERATION              COUNT  SUM    AVG    95% UNDER  ERROR   IMPACT",
+			"UsersController#index  4      400ms  100ms             25.00%  42.5%"}, ""},
 		{[]string{"metrics", "series", "-e", "7", "-n", "job", "--target", "EventJob", "--hours", "1"}, []string{
 			"Production job: 4 requests, 1.5m total, 22.5s avg, 25.00% errors (2 minute buckets, data through 2026-11-01 07:01 EST)\n\nTIME",
 			"2026-11-01 07:01 EST  1"}, ""},

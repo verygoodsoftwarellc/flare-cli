@@ -232,7 +232,7 @@ func nextPageHint(options *rootOptions, noun string, next *string) {
 }
 
 // operationNamespaces are the namespaces whose operations alerts and traces
-// name: requests and jobs.
+// name, and whose namespace tables show the 95% figure: requests and jobs.
 var operationNamespaces = []string{"web", "job"}
 
 // operationFlags name one web or job operation by namespace and target.

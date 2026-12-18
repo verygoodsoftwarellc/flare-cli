@@ -21,6 +21,9 @@ var (
 	querySorts   = []string{"count", "sum", "avg", "error_rate", "slow", "slo"}
 	sorts        = append(slices.Clone(querySorts), "impact")
 	directions   = []string{"asc", "desc"}
+	// under_95 ranks web and job operations by the edge 95% of measured
+	// requests finished within, then the share slower than it.
+	namespaceSorts = append(slices.Clone(sorts), "under_95")
 )
 
 const (
@@ -136,7 +139,11 @@ var (
 	deployHeader    = []string{"TIME", "REVISION", "ROLLOUT"}
 	statsHeader     = []string{"COUNT", "SUM", "AVG", "ERROR"}
 	operationHeader = append(append([]string{"OPERATION"}, statsHeader...), "IMPACT")
+	// The 95% figure sits after AVG, where the web page puts its latency column.
+	latencyOperationHeader = slices.Insert(slices.Clone(operationHeader), under95Column, "95% UNDER")
 )
+
+const under95Column = 4
 
 func statsCells(count, sum int64, avg, errorRate float64) []string {
 	return []string{fmt.Sprint(count), formatSum(sum), formatMilliseconds(avg), fmt.Sprintf("%.2f%%", errorRate)}
@@ -190,6 +197,32 @@ func metricRows(operations []api.Metric) [][]string {
 		rows = append(rows, operationRow(operation.Operation, operation.Count, operation.Sum, operation.Avg, operation.ErrorRate, &operation.Impact))
 	}
 	return rows
+}
+
+func latencyMetricRows(operations []api.Metric) [][]string {
+	rows := metricRows(operations)
+	for index, operation := range operations {
+		rows[index] = slices.Insert(rows[index], under95Column, under95Cell(operation.UnderMs))
+	}
+	return rows
+}
+
+// under95Cell writes the 95% figure as the Flare pages do: the edge ("2.5ms",
+// "1s"), "over 5m" past the last edge, and blank when too few requests were
+// measured.
+func under95Cell(underMs map[string]*float64) string {
+	ms, ok := underMs["95"]
+	switch {
+	case !ok:
+		return ""
+	case ms == nil:
+		return "over 5m"
+	case *ms < 1_000:
+		return strconv.FormatFloat(*ms, 'f', -1, 64) + "ms"
+	case *ms < 60_000:
+		return strconv.FormatFloat(*ms/1_000, 'f', -1, 64) + "s"
+	}
+	return strconv.FormatFloat(*ms/60_000, 'f', -1, 64) + "m"
 }
 
 // seriesRows renders bucket-aligned arrays one bucket per row, deriving avg
@@ -379,9 +412,15 @@ func newNamespaceCommand(options *rootOptions) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "namespace",
 		Short: "List operations in a namespace",
+		Long: "The Flare namespace page's operations table. Web and job tables add 95% UNDER, the bucket edge 95% of " +
+			"measured requests finished within; it is blank when fewer than 90% of requests were measured.",
 		RunE: func(command *cobra.Command, _ []string) error {
-			if err := errors.Join(scope.validate(true), page.validate()); err != nil {
+			if err := errors.Join(scope.validate(true), oneOf("sort", sort, namespaceSorts), page.validate()); err != nil {
 				return err
+			}
+			latency := slices.Contains(operationNamespaces, scope.Namespace)
+			if sort == "under_95" && !latency {
+				return errors.New("under_95 sorts web and job operations only")
 			}
 			query := scope.values()
 			query.Set("sort", sort)
@@ -390,12 +429,15 @@ func newNamespaceCommand(options *rootOptions) *cobra.Command {
 			page.apply(query)
 			return show(command.Context(), options, get(scope.namespacePath("/operations"), query), func(response api.NamespaceResponse) error {
 				nextPageHint(options, "operations", response.Pagination.Next)
+				if latency {
+					return writeTable(options.output, latencyOperationHeader, latencyMetricRows(response.Operations))
+				}
 				return writeTable(options.output, operationHeader, metricRows(response.Operations))
 			})
 		},
 	}
 	scope.bindFlags(command, strings.Join(namespaces, ", "))
-	command.Flags().StringVar(&sort, "sort", "sum", "sort field: "+strings.Join(sorts, ", "))
+	command.Flags().StringVar(&sort, "sort", "sum", "sort field: "+strings.Join(namespaceSorts, ", ")+" (web and job only)")
 	command.Flags().StringVar(&direction, "direction", "desc", "asc or desc")
 	command.Flags().StringVar(&search, "search", "", "filter operations")
 	page.bindLimits(command, "operations", defaultNamespaceLimit, maxListLimit)
