@@ -91,8 +91,9 @@ func newTracesViewCommand(options *rootOptions) *cobra.Command {
 		Use:   "view <id>",
 		Short: "Show one trace's spans in tree order",
 		Long: "Each span's offset from the trace start, duration, kind (sql, cache, view, http, mailer, job, " +
-			"controller, other) and name, indented under its parent, with its source file:line when recorded. In a " +
-			"trace of more than 500 spans, repeated siblings (like an N+1's queries) are collapsed into one row with " +
+			"controller, other) and name, indented under its parent, with its source file:line when recorded. An " +
+			"outgoing HTTP request's name is its method, response status and URL, like GET 503 api.stripe.com/v1/charges. " +
+			"In a trace of more than 500 spans, repeated siblings (like an N+1's queries) are collapsed into one row with " +
 			"a count and their total duration. Spans arrive shortly after the trace; until then there are none.",
 		Args: idArgument("trace"),
 		RunE: func(command *cobra.Command, args []string) error {
@@ -107,16 +108,12 @@ func newTracesViewCommand(options *rootOptions) *cobra.Command {
 				fmt.Fprintln(options.output)
 				rows := make([][]string, 0, len(response.Spans))
 				for _, span := range response.Spans {
-					name := span.Name
-					if span.Label != "" {
-						name = span.Label
-					}
 					count := ""
 					if span.Count > 1 {
 						count = fmt.Sprintf("x%d", span.Count)
 					}
 					rows = append(rows, []string{formatMilliseconds(span.OffsetMs), formatMilliseconds(span.DurationMs), count, span.Kind,
-						strings.Repeat("  ", min(max(span.Depth, 0), maxDepth)) + truncate(name, 80), span.Source})
+						strings.Repeat("  ", min(max(span.Depth, 0), maxDepth)) + truncate(spanLabel(span), 80), span.Source})
 				}
 				if err := writeTable(options.output, []string{"OFFSET", "DURATION", "COUNT", "KIND", "SPAN", "SOURCE"}, rows); err != nil {
 					return err
@@ -128,6 +125,32 @@ func newTracesViewCommand(options *rootOptions) *cobra.Command {
 			})
 		},
 	}
+}
+
+// spanLabel is a span's text in `traces view`. An outgoing request's label is
+// its method and host, so like the trace page it becomes the method, response
+// status and URL. It keeps the host when no URL was recorded, or when the row
+// collapses requests to that host whose paths may differ.
+func spanLabel(span api.Span) string {
+	label := span.Name
+	if span.Label != "" {
+		label = span.Label
+	}
+	if span.Kind != "http" || (span.HTTPStatus == 0 && span.URL == "") {
+		return label
+	}
+	method, host, _ := strings.Cut(label, " ")
+	parts := []string{method}
+	if span.HTTPStatus != 0 {
+		parts = append(parts, strconv.Itoa(span.HTTPStatus))
+	}
+	if span.URL != "" && span.Count <= 1 {
+		host = span.URL
+	}
+	if host != "" {
+		parts = append(parts, host)
+	}
+	return strings.Join(parts, " ")
 }
 
 func newTraceRulesCommand(options *rootOptions) *cobra.Command {
