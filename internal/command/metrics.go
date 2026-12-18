@@ -480,7 +480,13 @@ func newQueryCommand(options *rootOptions) *cobra.Command {
 			"groups by " + strings.Join(querySorts, ", ") + "; and optionally attach a series to the total and to each " +
 			"group. The other metrics commands are presets of this one. " + windowHelp + " " + dimensionHelp,
 		RunE: func(command *cobra.Command, _ []string) error {
-			if err := errors.Join(scope.validate(false), selector.validate()); err != nil {
+			groups := strings.Join(groupBy, ",")
+			maxLimit := maxQueryLimit
+			if series {
+				maxLimit = maxSeriesLimit
+			}
+			if err := errors.Join(scope.validate(false), selector.validate(), validGroupBy(groups), oneOf("sort", sort, querySorts),
+				oneOf("direction", direction, directions), inRange("limit", limit, 1, maxLimit)); err != nil {
 				return err
 			}
 			if series && !options.json {
@@ -498,7 +504,7 @@ func newQueryCommand(options *rootOptions) *cobra.Command {
 			query.Set("direction", direction)
 			query.Set("limit", strconv.Itoa(limit))
 			if len(groupBy) > 0 {
-				query.Set("group_by", strings.Join(groupBy, ","))
+				query.Set("group_by", groups)
 			}
 			if series {
 				query.Set("series", "true")
@@ -520,6 +526,21 @@ func newQueryCommand(options *rootOptions) *cobra.Command {
 	command.Flags().BoolVar(&series, "series", false, "attach a bucketed series to the total and each group (requires --json)")
 	command.Flags().IntVar(&minCount, "min-count", 0, "ignore groups with fewer requests (useful with --sort error_rate)")
 	return command
+}
+
+// validGroupBy parses group_by as the server does, so nothing it accepts is
+// rejected here. The cutset is Ruby's String#strip whitespace, which unlike
+// strings.TrimSpace leaves non-ASCII spaces in place.
+func validGroupBy(groups string) error {
+	for _, dimension := range strings.Split(groups, ",") {
+		if dimension = strings.Trim(dimension, " \t\n\v\f\r"); dimension == "" {
+			continue
+		}
+		if err := oneOf("group-by", dimension, dimensions); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func writeQuery(options *rootOptions, response api.QueryResponse) error {
