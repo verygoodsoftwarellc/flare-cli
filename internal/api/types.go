@@ -1,8 +1,7 @@
 package api
 
 type Pagination struct {
-	Next     *string `json:"next"`
-	Previous *string `json:"previous"`
+	Next *string `json:"next"`
 }
 
 type Organization struct {
@@ -66,11 +65,8 @@ type Namespace struct {
 // Window describes the time range a metrics response covers. Bucket is
 // minute (1h/6h), hour (24h-168h), or day (672h).
 type Window struct {
-	Hours       int    `json:"hours"`
-	Bucket      string `json:"bucket,omitempty"`
-	AsOf        string `json:"as_of"`
-	WindowStart string `json:"window_start"`
-	WindowEnd   string `json:"window_end"`
+	Hours  int    `json:"hours"`
+	Bucket string `json:"bucket,omitempty"`
 }
 
 type Overview struct {
@@ -140,18 +136,12 @@ type QueryGroup struct {
 	Series *Series `json:"series,omitempty"`
 }
 
-// QueryResponse is the generic GET /api/v1/environments/:environment_id/metrics
-// result. Buckets is present only when series were requested.
+// QueryResponse is the generic GET /api/v1/environments/:environment_id/metrics result.
 type QueryResponse struct {
 	Environment Environment `json:"environment"`
 	Window
-	Buckets     []string     `json:"buckets,omitempty"`
-	Filter      Selector     `json:"filter"`
 	GroupBy     []string     `json:"group_by"`
 	Sort        string       `json:"sort"`
-	Direction   string       `json:"direction"`
-	Limit       int          `json:"limit"`
-	MinCount    int          `json:"min_count"`
 	DataThrough *string      `json:"data_through"`
 	Total       QueryTotal   `json:"total"`
 	Groups      []QueryGroup `json:"groups"`
@@ -168,16 +158,6 @@ type OrganizationsResponse struct {
 	Pagination    Pagination     `json:"pagination"`
 }
 
-type ProjectsResponse struct {
-	Projects   []Project  `json:"projects"`
-	Pagination Pagination `json:"pagination"`
-}
-
-type EnvironmentsResponse struct {
-	Environments []Environment `json:"environments"`
-	Pagination   Pagination    `json:"pagination"`
-}
-
 type OverviewsResponse struct {
 	Overviews []Overview `json:"overviews"`
 }
@@ -191,20 +171,14 @@ type NamespaceResponse struct {
 }
 
 // Change is a deploy detected from the revision the Flare gem reports.
-// FinishedAt and RolloutSeconds are null while it is still rolling out, and
-// Bucket, the start of the series bucket it began in, is null when it began
-// before the window.
+// RolloutSeconds is null while it is still rolling out, and Bucket, the start
+// of the series bucket it began in, is null when it began before the window.
 type Change struct {
-	ID               int64    `json:"id"`
-	Kind             string   `json:"kind"`
-	Title            string   `json:"title"`
-	Revision         string   `json:"revision"`
-	PreviousRevision *string  `json:"previous_revision"`
-	Rollback         bool     `json:"rollback"`
-	OccurredAt       string   `json:"occurred_at"`
-	FinishedAt       *string  `json:"finished_at"`
-	RolloutSeconds   *float64 `json:"rollout_seconds"`
-	Bucket           *string  `json:"bucket"`
+	Revision       string   `json:"revision"`
+	Rollback       bool     `json:"rollback"`
+	OccurredAt     string   `json:"occurred_at"`
+	RolloutSeconds *float64 `json:"rollout_seconds"`
+	Bucket         *string  `json:"bucket"`
 }
 
 // ChangesResponse is GET /api/v1/environments/:id/changes.
@@ -233,7 +207,6 @@ type IntegrationsResponse struct {
 // ErrorSummary is one distinct error; Count is its events in the window.
 type ErrorSummary struct {
 	ID              int64    `json:"id"`
-	Fingerprint     string   `json:"fingerprint"`
 	ErrorClass      string   `json:"error_class"`
 	Message         string   `json:"message"`
 	Location        string   `json:"location"`
@@ -250,10 +223,8 @@ type ErrorSummary struct {
 type ErrorsResponse struct {
 	Environment Environment      `json:"environment"`
 	Hours       int              `json:"hours"`
-	WindowStart string           `json:"window_start"`
 	State       string           `json:"state"`
 	Sort        string           `json:"sort"`
-	Operation   *string          `json:"operation"`
 	StateCounts map[string]int64 `json:"state_counts"`
 	Errors      []ErrorSummary   `json:"errors"`
 	Pagination  Pagination       `json:"pagination"`
@@ -273,7 +244,6 @@ type ErrorSample struct {
 	ID         *int64 `json:"id"`
 	OccurredAt string `json:"occurred_at"`
 	Revision   string `json:"revision"`
-	HexTraceID string `json:"hex_trace_id"`
 }
 
 type Frame struct {
@@ -307,8 +277,6 @@ type ErrorResponse struct {
 	Environment Environment      `json:"environment"`
 	Error       ErrorDetail      `json:"error"`
 	Hours       int              `json:"hours"`
-	Bucket      string           `json:"bucket"`
-	WindowStart string           `json:"window_start"`
 	Operations  []ErrorOperation `json:"operations"`
 	Samples     []ErrorSample    `json:"samples"`
 	Sample      *ErrorOccurrence `json:"sample"`
@@ -318,7 +286,6 @@ type ErrorResponse struct {
 // or match, or null when its rule kept every request.
 type TraceSummary struct {
 	ID            int64   `json:"id"`
-	EnvironmentID int64   `json:"environment_id"`
 	RootName      string  `json:"root_name"`
 	StartedAt     string  `json:"started_at"`
 	DurationMs    float64 `json:"duration_ms"`
@@ -350,7 +317,6 @@ type TraceResponse struct {
 	Trace     TraceSummary `json:"trace"`
 	Available bool         `json:"available"`
 	Message   string       `json:"message"`
-	Collapsed bool         `json:"collapsed"`
 	Truncated bool         `json:"truncated"`
 	Spans     []Span       `json:"spans"`
 }
@@ -371,7 +337,6 @@ func (note *TextNote) String() string {
 
 type TraceRule struct {
 	ID                 int64     `json:"id"`
-	EnvironmentID      int64     `json:"environment_id"`
 	Name               string    `json:"name"`
 	Capture            string    `json:"capture"`
 	Keeps              string    `json:"keeps"`
