@@ -4,8 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const gib = uint64(1) << 30
@@ -202,6 +204,30 @@ func TestAHungDiskIsSkippedAndTheOthersStillRead(t *testing.T) {
 
 	if len(first) != 1 || first[0].Mount != "/" || len(second) != 1 || calls[filepath.Join(f.root, "/nfs")] != 1 || calls[filepath.Join(f.root, "/")] != 2 {
 		t.Fatalf("first %+v second %+v calls %v", first, second, calls)
+	}
+}
+
+func TestTwoHungDisksDontHangTheSample(t *testing.T) {
+	reader := newFixture(t).reader()
+	reader.DiskPaths = []string{"/a", "/b", "/"}
+	block := make(chan struct{})
+	defer close(block)
+	reader.statfs = func(path string) (Usage, error) {
+		if !strings.HasSuffix(path, "/") || strings.HasSuffix(path, "/a") || strings.HasSuffix(path, "/b") {
+			<-block
+		}
+		return Usage{Used: 1, Total: 2}, nil
+	}
+	done := make(chan []Disk, 1)
+	go func() { done <- reader.Disks() }()
+
+	select {
+	case disks := <-done:
+		if len(disks) > 1 {
+			t.Fatalf("got %+v", disks)
+		}
+	case <-time.After(diskTimeout + time.Second):
+		t.Fatal("hung")
 	}
 }
 

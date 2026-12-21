@@ -18,15 +18,24 @@ import (
 type Installer struct {
 	UnitPath, EnvPath string
 	Systemctl         func(ctx context.Context, args ...string) error
+	// CanReach says whether the service's user can run the binary; nil
+	// skips the check.
+	CanReach func(binary string) error
 }
 
 func NewInstaller() *Installer {
-	return &Installer{UnitPath: "/etc/systemd/system/flare-agent.service", EnvPath: "/etc/flare/agent.env", Systemctl: systemctl}
+	return &Installer{UnitPath: "/etc/systemd/system/flare-agent.service", EnvPath: "/etc/flare/agent.env",
+		Systemctl: systemctl, CanReach: ServiceCanReach}
 }
 
 // Install writes the env file and the unit, then enables and starts the
 // service. Running it again replaces both and restarts.
 func (installer *Installer) Install(ctx context.Context, binary string, values map[string]string) error {
+	if installer.CanReach != nil {
+		if err := installer.CanReach(binary); err != nil {
+			return err
+		}
+	}
 	if err := installable(values); err != nil {
 		return err
 	}
@@ -77,12 +86,31 @@ WantedBy=multi-user.target
 `, strconv.Quote(binary), installer.EnvPath)
 }
 
-// Each setting has to be one line systemd reads as written: a line break
-// would start another variable and a leading quote would start quoting.
+// ServiceCanReach checks the binary and every directory above it are open
+// to others, since the service runs as an unprivileged throwaway user. It's
+// checked before a working install is replaced.
+func ServiceCanReach(binary string) error {
+	for path := binary; ; path = filepath.Dir(path) {
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		if info.Mode().Perm()&0o001 == 0 {
+			return fmt.Errorf("the service's user can't reach %s (%s isn't open to others): copy flare-cli to /usr/local/bin and run install from there", binary, path)
+		}
+		if path == filepath.Dir(path) {
+			return nil
+		}
+	}
+}
+
+// Each setting has to be one line systemd reads as written: line breaks
+// start another variable, backslashes are escapes, and a leading quote
+// starts quoting.
 func installable(values map[string]string) error {
 	for name, value := range values {
-		if strings.ContainsAny(value, "\n\r") || strings.HasPrefix(value, "\"") || strings.HasPrefix(value, "'") {
-			return errors.New(name + " can't contain a line break or start with a quote")
+		if strings.ContainsAny(value, "\n\r\\") || strings.HasPrefix(strings.TrimLeft(value, " \t"), "\"") || strings.HasPrefix(strings.TrimLeft(value, " \t"), "'") {
+			return errors.New(name + " can't contain a line break or backslash, or start with a quote")
 		}
 	}
 	return nil

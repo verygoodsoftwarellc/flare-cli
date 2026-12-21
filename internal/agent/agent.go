@@ -95,8 +95,12 @@ func (agent *Agent) Send(ctx context.Context, metrics []Metric) error {
 	if err != nil {
 		return err
 	}
-	endpoint.Path = strings.TrimSuffix(endpoint.Path, "/") + "/api/metrics"
-	endpoint.RawPath = ""
+	// Appended to the escaped path, so an encoded slash stays encoded.
+	escaped := strings.TrimSuffix(endpoint.EscapedPath(), "/") + "/api/metrics"
+	if endpoint.Path, err = url.PathUnescape(escaped); err != nil {
+		return err
+	}
+	endpoint.RawPath = escaped
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), &body)
 	if err != nil {
 		return err

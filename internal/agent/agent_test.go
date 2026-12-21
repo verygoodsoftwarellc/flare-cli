@@ -161,7 +161,8 @@ func TestInstallWritesAnOwnerOnlyEnvFileAndStartsTheService(t *testing.T) {
 	installer := &Installer{UnitPath: filepath.Join(dir, "flare-agent.service"), EnvPath: filepath.Join(dir, "flare", "agent.env"),
 		Systemctl: func(_ context.Context, args ...string) error { ran = append(ran, strings.Join(args, " ")); return nil }}
 
-	err := installer.Install(context.Background(), "/usr/local/bin/flare cli", map[string]string{"FLARE_KEY": "secret", "FLARE_PROJECT": "shop", "FLARE_DISKS": "/,/data", "FLARE_HOSTNAME": ""})
+	binary := "/usr/local/bin/flare cli"
+	err := installer.Install(context.Background(), binary, map[string]string{"FLARE_KEY": "secret", "FLARE_PROJECT": "shop", "FLARE_DISKS": "/,/data", "FLARE_HOSTNAME": ""})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +173,7 @@ func TestInstallWritesAnOwnerOnlyEnvFileAndStartsTheService(t *testing.T) {
 	if string(env) != "FLARE_DISKS=/,/data\nFLARE_KEY=secret\nFLARE_PROJECT=shop\n" || info.Mode().Perm() != 0o600 {
 		t.Fatalf("env %q mode %v", env, info.Mode().Perm())
 	}
-	if strings.Contains(string(unit), "secret") || !strings.Contains(string(unit), "ExecStart=\"/usr/local/bin/flare cli\" agent run") || !strings.Contains(string(unit), "Type=exec") || !strings.Contains(string(unit), "EnvironmentFile="+installer.EnvPath) {
+	if strings.Contains(string(unit), "secret") || !strings.Contains(string(unit), "ExecStart=\""+binary+"\" agent run") || !strings.Contains(string(unit), "Type=exec") || !strings.Contains(string(unit), "EnvironmentFile="+installer.EnvPath) {
 		t.Fatalf("unit %s", unit)
 	}
 	if strings.Join(ran, "; ") != "daemon-reload; enable flare-agent; restart flare-agent" {
@@ -184,23 +185,55 @@ func TestInstallRefusesASettingThatWouldBreakTheEnvFile(t *testing.T) {
 	installer := &Installer{UnitPath: filepath.Join(t.TempDir(), "u"), EnvPath: filepath.Join(t.TempDir(), "e"),
 		Systemctl: func(context.Context, ...string) error { return nil }}
 
-	if err := installer.Install(context.Background(), "/usr/local/bin/flare-cli", map[string]string{"FLARE_HOSTNAME": "web\nFLARE_URL=http://evil"}); err == nil {
-		t.Fatal("accepted a line break")
+	binary := "/usr/local/bin/flare-cli"
+	for _, bad := range []string{"web\nFLARE_URL=http://evil", `C:\data`, ` "quoted"`} {
+		if err := installer.Install(context.Background(), binary, map[string]string{"FLARE_HOSTNAME": bad}); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
 	}
-	if err := installer.Install(context.Background(), "/usr/local/bin/flare-cli", map[string]string{"FLARE_DISKS": "/mnt/team's-data"}); err != nil {
+	if err := installer.Install(context.Background(), binary, map[string]string{"FLARE_DISKS": "/mnt/team's-data"}); err != nil {
 		t.Fatalf("a quote inside a value is fine: %v", err)
+	}
+
+}
+
+func TestServiceCanReachChecksEveryDirectoryUpTheTree(t *testing.T) {
+	if err := ServiceCanReach("/bin/sh"); err != nil {
+		t.Fatalf("/bin/sh: %v", err)
+	}
+	private := filepath.Join(t.TempDir(), "home")
+	os.MkdirAll(private, 0o700)
+	hidden := filepath.Join(private, "flare-cli")
+	os.WriteFile(hidden, []byte("#!/bin/sh\n"), 0o755)
+	if err := ServiceCanReach(hidden); err == nil || !strings.Contains(err.Error(), "/usr/local/bin") {
+		t.Fatalf("binary in a private directory: %v", err)
+	}
+	installer := &Installer{UnitPath: filepath.Join(t.TempDir(), "u"), EnvPath: filepath.Join(t.TempDir(), "e"), CanReach: ServiceCanReach,
+		Systemctl: func(context.Context, ...string) error { t.Fatal("touched the service"); return nil }}
+	if err := installer.Install(context.Background(), hidden, nil); err == nil {
+		t.Fatal("installed an unreachable binary")
+	}
+	if _, err := os.Stat(installer.UnitPath); !os.IsNotExist(err) {
+		t.Fatal("replaced the unit before refusing")
 	}
 }
 
 func TestSendKeepsAURLsPathAndQuery(t *testing.T) {
 	seen := make(chan string, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { seen <- r.URL.String() }))
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { seen <- r.URL.RequestURI() }))
 	defer server.Close()
-	agent := &Agent{Destination: Destination{URL: server.URL + "/tenant//flare/?region=us", Key: "k", Project: "shop", Environment: "production"}, HTTP: server.Client()}
+	agent := &Agent{Destination: Destination{URL: server.URL + "/tenant%2Fname//flare/?region=us", Key: "k", Project: "shop", Environment: "production"}, HTTP: server.Client()}
 
-	agent.Send(context.Background(), []Metric{{Target: "memory"}})
-
-	if got := <-seen; got != "/tenant//flare/api/metrics?region=us" {
+	if err := agent.Send(context.Background(), []Metric{{Target: "memory"}}); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	select {
+	case got = <-seen:
+	default:
+		t.Fatal("no request")
+	}
+	if got != "/tenant%2Fname//flare/api/metrics?region=us" {
 		t.Fatalf("got %q", got)
 	}
 }

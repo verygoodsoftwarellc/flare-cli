@@ -24,16 +24,28 @@ func (reader *Reader) Disks() []Disk {
 			done <- usage
 		}(results[i])
 	}
-	deadline := time.After(diskTimeout)
+	deadline := time.NewTimer(diskTimeout)
+	defer deadline.Stop()
+	expired := false
 	disks := []Disk{}
 	for i, path := range reader.DiskPaths {
 		if results[i] == nil {
 			continue
 		}
+		if !expired {
+			select {
+			case usage := <-results[i]:
+				disks = append(disks, Disk{Mount: path, Usage: usage})
+				continue
+			case <-deadline.C:
+				expired = true
+			}
+		}
+		// Past the deadline: take what's already done, never wait again.
 		select {
 		case usage := <-results[i]:
 			disks = append(disks, Disk{Mount: path, Usage: usage})
-		case <-deadline:
+		default:
 			reader.hung[path] = true
 		}
 	}
