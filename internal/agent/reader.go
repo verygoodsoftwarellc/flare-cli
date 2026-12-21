@@ -4,24 +4,23 @@
 package agent
 
 import (
-	"bufio"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Cumulative CPU time. One reading means nothing alone; Sampler compares two.
 // Periods and Throttled are a cgroup quota's, zero without one.
 type CPU struct {
-	Busy, Total         float64
-	Cores               float64
-	Periods, Throttled  int64
-	HasThrottleCounters bool
+	Busy, Total        float64
+	Cores              float64
+	Periods, Throttled int64
 }
 
-// Used out of Total bytes.
+// Used out of Total bytes; a zero Total is nothing read.
 type Usage struct {
 	Used, Total uint64
 }
@@ -39,17 +38,19 @@ const unlimited = uint64(1) << 62
 // against that limit, since that's where it gets throttled or OOM-killed;
 // otherwise they're the whole host's. Anything it can't read is left out.
 type Reader struct {
-	Root       string
-	DiskPaths  []string
-	Now        func() float64 // monotonic microseconds
-	statfs     func(path string) (Usage, error)
-	v2         bool
-	hostCores  float64
-	diskHung   bool
+	Root      string
+	DiskPaths []string
+	Now       func() float64 // monotonic microseconds; tests set their own
+	statfs    func(path string) (Usage, error)
+	v2        bool
+	hostCores float64
+	diskHung  bool
 }
 
-func NewReader(root string, diskPaths []string, now func() float64) *Reader {
-	reader := &Reader{Root: root, DiskPaths: diskPaths, Now: now, statfs: statfs}
+func NewReader(root string, diskPaths []string) *Reader {
+	start := time.Now()
+	reader := &Reader{Root: root, DiskPaths: diskPaths, statfs: statfs,
+		Now: func() float64 { return float64(time.Since(start).Microseconds()) }}
 	reader.v2 = reader.exists("sys/fs/cgroup/cgroup.controllers")
 	return reader
 }
@@ -63,12 +64,13 @@ func (reader *Reader) CPU() (CPU, bool) {
 	return reader.hostCPU()
 }
 
-// MemoryAndSwap reads each file once. Swap is false without any.
-func (reader *Reader) MemoryAndSwap() (memory Usage, hasMemory bool, swap Usage, hasSwap bool) {
+// MemoryAndSwap reads /proc/meminfo once. Swap's Total is zero without any,
+// which is most containers.
+func (reader *Reader) MemoryAndSwap() (memory, swap Usage) {
 	meminfo := reader.meminfo()
-	if memory, hasMemory = reader.cgroupMemory(meminfo["MemTotal"]); hasMemory {
-		swap, hasSwap = reader.cgroupSwap(meminfo["SwapTotal"])
-		return
+	if memory, ok := reader.cgroupMemory(meminfo["MemTotal"]); ok {
+		swap, _ := reader.cgroupSwap(meminfo["SwapTotal"])
+		return memory, swap
 	}
 	if total := meminfo["MemTotal"]; total > 0 {
 		available, ok := meminfo["MemAvailable"]
@@ -76,12 +78,10 @@ func (reader *Reader) MemoryAndSwap() (memory Usage, hasMemory bool, swap Usage,
 			// Before Linux 3.14: cache the kernel can drop counts as free.
 			available = meminfo["MemFree"] + meminfo["Buffers"] + meminfo["Cached"]
 		}
-		memory, hasMemory = Usage{Used: sub(total, available), Total: total}, true
+		memory = Usage{Used: sub(total, available), Total: total}
 	}
-	if total := meminfo["SwapTotal"]; total > 0 {
-		swap, hasSwap = Usage{Used: sub(total, meminfo["SwapFree"]), Total: total}, true
-	}
-	return
+	swap = Usage{Used: sub(meminfo["SwapTotal"], meminfo["SwapFree"]), Total: meminfo["SwapTotal"]}
+	return memory, swap
 }
 
 func (reader *Reader) cgroupCPU() (CPU, bool) {
@@ -108,9 +108,8 @@ func (reader *Reader) cgroupCPU() (CPU, bool) {
 	if cores <= 0 || cores >= reader.cores() {
 		return CPU{}, false
 	}
-	_, hasThrottle := stat["nr_periods"]
 	return CPU{Busy: usage, Total: reader.Now() * cores, Cores: cores,
-		Periods: stat["nr_periods"], Throttled: stat["nr_throttled"], HasThrottleCounters: hasThrottle}, true
+		Periods: stat["nr_periods"], Throttled: stat["nr_throttled"]}, true
 }
 
 // The tighter of the quota and the cpuset: a 4-core quota on a 2-core cpuset
@@ -142,17 +141,12 @@ func (reader *Reader) v1CPULimit() float64 {
 	return tighter(quota, cpusetCores(cpuset))
 }
 
+// The smaller of two limits, either of which may be 0 for none.
 func tighter(a, b float64) float64 {
-	switch {
-	case a <= 0:
-		return b
-	case b <= 0:
-		return a
-	case a < b:
-		return a
-	default:
-		return b
+	if a <= 0 || b <= 0 {
+		return max(a, b)
 	}
+	return min(a, b)
 }
 
 // "0-3,8" is 5 cores.
@@ -178,13 +172,8 @@ func cpusetCores(list string) float64 {
 // user and nice, so they're left out. iowait is idle (the CPU was free to run
 // something else); steal is busy (the hypervisor gave it to someone else).
 func (reader *Reader) hostCPU() (CPU, bool) {
-	file, err := os.Open(filepath.Join(reader.Root, "proc/stat"))
-	if err != nil {
-		return CPU{}, false
-	}
-	defer file.Close()
-	line, err := bufio.NewReader(file).ReadString('\n')
-	if err != nil || !strings.HasPrefix(line, "cpu ") {
+	line, _, _ := strings.Cut(reader.read("proc/stat"), "\n")
+	if !strings.HasPrefix(line, "cpu ") {
 		return CPU{}, false
 	}
 	fields := strings.Fields(line)[1:]

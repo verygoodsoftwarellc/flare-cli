@@ -102,6 +102,12 @@ func Load(overrideURL string) (*Config, error) {
 	return config, nil
 }
 
+// ValidateURL is the rule for any Flare URL a key is sent to: HTTPS, or HTTP
+// only for a loopback host.
+func ValidateURL(value string) error {
+	return validateAPIURL(value)
+}
+
 func validateAPIURL(value string) error {
 	parsed, err := url.ParseRequestURI(value)
 	if err != nil {

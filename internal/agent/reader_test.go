@@ -29,7 +29,9 @@ func (f *fixture) write(path, content string) {
 }
 
 func (f *fixture) reader() *Reader {
-	return NewReader(f.root, nil, func() float64 { return f.now })
+	reader := NewReader(f.root, nil)
+	reader.Now = func() float64 { return f.now }
+	return reader
 }
 
 func (f *fixture) hostCPUs(count int) {
@@ -55,12 +57,12 @@ func TestHostMemoryUsesMemAvailable(t *testing.T) {
 	f := newFixture(t)
 	f.write("proc/meminfo", "MemTotal: 16777216 kB\nMemFree: 1048576 kB\nMemAvailable: 12582912 kB\nSwapTotal: 2097152 kB\nSwapFree: 1048576 kB\n")
 
-	memory, hasMemory, swap, hasSwap := f.reader().MemoryAndSwap()
+	memory, swap := f.reader().MemoryAndSwap()
 
-	if !hasMemory || memory.Total != 16*gib || memory.Used != 4*gib {
+	if memory.Total != 16*gib || memory.Used != 4*gib {
 		t.Fatalf("memory %+v", memory)
 	}
-	if !hasSwap || swap.Total != 2*gib || swap.Used != gib {
+	if swap.Total != 2*gib || swap.Used != gib {
 		t.Fatalf("swap %+v", swap)
 	}
 }
@@ -73,10 +75,10 @@ func TestCgroupV2MemoryIsTheWorkingSetAgainstTheLimit(t *testing.T) {
 	f.write("sys/fs/cgroup/memory.current", "1610612736")
 	f.write("sys/fs/cgroup/memory.stat", "anon 1\ninactive_file 536870912\n")
 
-	memory, ok, _, hasSwap := f.reader().MemoryAndSwap()
+	memory, swap := f.reader().MemoryAndSwap()
 
-	if !ok || memory.Total != 2*gib || memory.Used != gib || hasSwap {
-		t.Fatalf("got %+v %v swap %v", memory, ok, hasSwap)
+	if memory.Total != 2*gib || memory.Used != gib || swap.Total != 0 {
+		t.Fatalf("got %+v swap %+v", memory, swap)
 	}
 }
 
@@ -88,7 +90,7 @@ func TestCgroupMemoryMaxOrAboveTheHostIsTheHost(t *testing.T) {
 		f.write("sys/fs/cgroup/memory.max", limit)
 		f.write("sys/fs/cgroup/memory.current", "1073741824")
 
-		memory, _, _, _ := f.reader().MemoryAndSwap()
+		memory, _ := f.reader().MemoryAndSwap()
 
 		if memory.Total != 64*gib {
 			t.Fatalf("limit %s: got %+v", limit, memory)
@@ -103,9 +105,9 @@ func TestCgroupV1MemoryLimitLikeHeroku(t *testing.T) {
 	f.write("sys/fs/cgroup/memory/memory.usage_in_bytes", "419430400")
 	f.write("sys/fs/cgroup/memory/memory.stat", "cache 1\ntotal_inactive_file 104857600\n")
 
-	memory, ok, _, _ := f.reader().MemoryAndSwap()
+	memory, _ := f.reader().MemoryAndSwap()
 
-	if !ok || memory.Total != 512<<20 || memory.Used != 300<<20 {
+	if memory.Total != 512<<20 || memory.Used != 300<<20 {
 		t.Fatalf("got %+v", memory)
 	}
 }
@@ -148,7 +150,7 @@ func TestNothingReadableIsNothing(t *testing.T) {
 	if _, ok := reader.CPU(); ok {
 		t.Fatal("cpu")
 	}
-	if _, hasMemory, _, hasSwap := reader.MemoryAndSwap(); hasMemory || hasSwap {
+	if memory, swap := reader.MemoryAndSwap(); memory.Total != 0 || swap.Total != 0 {
 		t.Fatal("memory or swap")
 	}
 }
@@ -156,12 +158,17 @@ func TestNothingReadableIsNothing(t *testing.T) {
 func TestDisksUnderRootLabeledByPath(t *testing.T) {
 	f := newFixture(t)
 	reader := f.reader()
-	reader.DiskPaths = []string{"/", "/missing"}
+	reader.DiskPaths = []string{"/", "/data"}
+	var asked []string
+	reader.statfs = func(path string) (Usage, error) {
+		asked = append(asked, path)
+		return Usage{Used: 1, Total: 4}, nil
+	}
 
 	disks := reader.Disks()
 
-	if len(disks) != 1 || disks[0].Mount != "/" || disks[0].Total == 0 || disks[0].Used > disks[0].Total {
-		t.Fatalf("got %+v", disks)
+	if len(disks) != 2 || disks[1].Mount != "/data" || disks[1].Total != 4 || asked[1] != filepath.Join(f.root, "/data") {
+		t.Fatalf("got %+v asked %v", disks, asked)
 	}
 }
 

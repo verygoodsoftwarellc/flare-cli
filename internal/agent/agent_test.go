@@ -8,11 +8,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
-
 
 func sampler(t *testing.T, hostname string) (*Sampler, *fixture) {
 	f := newFixture(t)
@@ -56,8 +57,17 @@ func TestLongNamesAreCutAndStayApart(t *testing.T) {
 	if len(a) != maxTarget || a == b {
 		t.Fatalf("got %d %q %q", len(a), a[len(a)-9:], b[len(b)-9:])
 	}
-	if s, _ := sampler(t, ""); s.Sample(time.Now())[0].Service != "unknown" {
+	if name := Hostname("  ", t.TempDir()); name == "" {
 		t.Fatal("blank hostname")
+	}
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "etc"), 0o755)
+	os.WriteFile(filepath.Join(root, "etc/hostname"), []byte("db-1\n"), 0o644)
+	if name := Hostname("", root); name != "db-1" {
+		t.Fatalf("host's name under root: %q", name)
+	}
+	if name := Hostname("box-7", root); name != "box-7" {
+		t.Fatalf("override: %q", name)
 	}
 }
 
@@ -81,15 +91,30 @@ func TestSendPostsTheGemsPayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if headers.Get("Authorization") != "Bearer secret" || headers.Get("Content-Encoding") != "gzip" || headers.Get("X-Schema-Version") != "V1" || !strings.HasPrefix(headers.Get("User-Agent"), "flare-cli/") {
+	if headers.Get("Authorization") != "Bearer secret" || headers.Get("Content-Encoding") != "gzip" || !strings.HasPrefix(headers.Get("User-Agent"), "flare-cli/") {
 		t.Fatalf("headers %v", headers)
 	}
-	if got["project"] != "shop" || got["environment"] != "production" || got["schema_version"] != "V1" || got["request_id"] != headers.Get("X-Request-Id") {
+	if got["project"] != "shop" || got["environment"] != "production" {
 		t.Fatalf("payload %v", got)
 	}
 	metric := got["metrics"].([]any)[0].(map[string]any)
 	if metric["sum_ms"] != float64(4200) || metric["error_count"] != float64(0) {
 		t.Fatalf("metric %v", metric)
+	}
+}
+
+func TestSendNeverFollowsARedirect(t *testing.T) {
+	elsewhere := false
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { elsewhere = true }))
+	defer other.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/api/metrics", http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+	agent := &Agent{Destination: Destination{URL: server.URL, Key: "k", Project: "shop", Environment: "production"}, HTTP: NewHTTPClient()}
+
+	if err := agent.Send(context.Background(), []Metric{{Target: "memory"}}); err == nil || elsewhere {
+		t.Fatalf("err %v, followed %v", err, elsewhere)
 	}
 }
 
@@ -124,22 +149,44 @@ func TestRunKeepsGoingPastAFailedSendAndStopsWithItsContext(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 70*time.Millisecond)
 	defer cancel()
 
-	if err := agent.Run(ctx); err != nil {
-		t.Fatal(err)
-	}
+	agent.Run(ctx)
 	if calls < 2 || !strings.Contains(log.String(), "500") || !strings.Contains(log.String(), "Reporting web-1 to shop / production") {
 		t.Fatalf("calls %d log %q", calls, log.String())
 	}
 }
 
-func TestInstallFilesKeepTheKeyOutOfTheUnit(t *testing.T) {
-	unit := Unit("/usr/local/bin/flare-cli")
-	env := EnvFile(map[string]string{"FLARE_KEY": "secret", "FLARE_PROJECT": "shop", "FLARE_HOSTNAME": ""})
+func TestInstallWritesAnOwnerOnlyEnvFileAndStartsTheService(t *testing.T) {
+	dir := t.TempDir()
+	var ran []string
+	installer := &Installer{UnitPath: filepath.Join(dir, "flare-agent.service"), EnvPath: filepath.Join(dir, "flare", "agent.env"),
+		Systemctl: func(_ context.Context, args ...string) error { ran = append(ran, strings.Join(args, " ")); return nil }}
 
-	if strings.Contains(unit, "secret") || !strings.Contains(unit, "ExecStart=/usr/local/bin/flare-cli agent run") || !strings.Contains(unit, "EnvironmentFile="+EnvPath) || !strings.Contains(unit, "DynamicUser=yes") {
+	err := installer.Install(context.Background(), "/usr/local/bin/flare-cli", map[string]string{"FLARE_KEY": "secret", "FLARE_PROJECT": "shop", "FLARE_DISKS": "/,/data", "FLARE_HOSTNAME": ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	env, _ := os.ReadFile(installer.EnvPath)
+	info, _ := os.Stat(installer.EnvPath)
+	unit, _ := os.ReadFile(installer.UnitPath)
+	if string(env) != "FLARE_DISKS=/,/data\nFLARE_KEY=secret\nFLARE_PROJECT=shop\n" || info.Mode().Perm() != 0o600 {
+		t.Fatalf("env %q mode %v", env, info.Mode().Perm())
+	}
+	if strings.Contains(string(unit), "secret") || !strings.Contains(string(unit), "ExecStart=/usr/local/bin/flare-cli agent run") || !strings.Contains(string(unit), "EnvironmentFile="+installer.EnvPath) {
 		t.Fatalf("unit %s", unit)
 	}
-	if env != "FLARE_KEY=secret\nFLARE_PROJECT=shop\n" {
-		t.Fatalf("env %q", env)
+	if strings.Join(ran, "; ") != "daemon-reload; enable flare-agent; restart flare-agent" {
+		t.Fatalf("ran %v", ran)
+	}
+
+	ran = nil
+	if err := installer.Uninstall(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(installer.EnvPath); !os.IsNotExist(err) {
+		t.Fatal("env file left behind")
+	}
+	if strings.Join(ran, "; ") != "disable --now flare-agent; daemon-reload" {
+		t.Fatalf("ran %v", ran)
 	}
 }

@@ -111,7 +111,7 @@ printf %s "$FLARE_KEY" | sudo flare-cli agent install --project shop
 journalctl -u flare-agent -f
 ```
 
-That writes `/etc/flare/agent.env` (owner-only, with the key) and `/etc/systemd/system/flare-agent.service` (a throwaway user that can read `/proc` but write nothing), then starts it. `--dry-run` prints both files instead.
+That writes `/etc/flare/agent.env` (owner-only, with the key and your settings) and `/etc/systemd/system/flare-agent.service` (a throwaway user that can read `/proc` but write nothing), then starts it. `--disk /,/data` reports more disks, `--hostname` names the host, and running it again changes them. `--dry-run` prints both files instead, and `sudo flare-cli agent uninstall` stops and removes it.
 
 In a container, mount the host and point `--root` at it, so it reports the host rather than itself:
 
@@ -121,7 +121,7 @@ docker run -d --restart always --pid host -v /:/hostfs:ro \
   <image with flare-cli> flare-cli agent run
 ```
 
-Or run it in the foreground anywhere: `FLARE_KEY=... flare-cli agent run --project shop`. Under a container's CPU or memory limit, the numbers are against that limit. `--disk /data` adds a disk (repeat it for more), and `--hostname` names the host.
+Or run it in the foreground on any Linux box: `FLARE_KEY=... flare-cli agent run --project shop`. Under a container's CPU or memory limit, the numbers are against that limit. Disks are labeled by the path you give.
 
 ## AI clients
 

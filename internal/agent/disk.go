@@ -10,28 +10,22 @@ import (
 const diskTimeout = 2 * time.Second
 
 // Disks reads each configured path's filesystem under Root, labeled by the
-// path ("/" is the host's root when Root is a mount of it, like /hostfs).
+// path you gave ("/" is the host's root when Root is a mount of it, like
+// /hostfs). One that can't be read is left out.
 func (reader *Reader) Disks() []Disk {
 	if reader.diskHung {
 		return nil
 	}
 	disks := []Disk{}
 	for _, path := range reader.DiskPaths {
-		result := make(chan Usage, 1)
-		failed := make(chan struct{}, 1)
+		done := make(chan Usage, 1)
 		go func() {
-			if usage, err := reader.statfs(filepath.Join(reader.Root, path)); err == nil {
-				result <- usage
-			} else {
-				failed <- struct{}{}
-			}
+			usage, _ := reader.statfs(filepath.Join(reader.Root, path))
+			done <- usage
 		}()
 		select {
-		case usage := <-result:
-			if usage.Total > 0 {
-				disks = append(disks, Disk{Mount: path, Usage: usage})
-			}
-		case <-failed:
+		case usage := <-done:
+			disks = append(disks, Disk{Mount: path, Usage: usage})
 		case <-time.After(diskTimeout):
 			reader.diskHung = true
 			return disks
