@@ -242,9 +242,9 @@ func (reader *Reader) cgroupSwap(hostTotal uint64) (Usage, bool) {
 		}
 	}
 	total := hostTotal
-	if hasLimit && limit >= 0 && (total == 0 || uint64(limit) < total) {
-		// A limit of 0 (v2's swap.max 0, or v1's memsw limit equal to the
-		// memory limit) is no swap allowed for the container.
+	if hasLimit && (limit > 0 || reader.v2 && limit == 0) && (total == 0 || uint64(limit) < total) {
+		// v2's swap.max 0 turns swap off; v1's memsw limit equal to the
+		// memory limit still lets global reclaim swap, so it isn't zero.
 		total = uint64(limit)
 	}
 	if !hasUsed || total == 0 {

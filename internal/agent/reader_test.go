@@ -213,7 +213,7 @@ func TestTwoHungDisksDontHangTheSample(t *testing.T) {
 	block := make(chan struct{})
 	defer close(block)
 	reader.statfs = func(path string) (Usage, error) {
-		if !strings.HasSuffix(path, "/") || strings.HasSuffix(path, "/a") || strings.HasSuffix(path, "/b") {
+		if strings.HasSuffix(path, "/a") || strings.HasSuffix(path, "/b") {
 			<-block
 		}
 		return Usage{Used: 1, Total: 2}, nil
@@ -223,8 +223,8 @@ func TestTwoHungDisksDontHangTheSample(t *testing.T) {
 
 	select {
 	case disks := <-done:
-		if len(disks) > 1 {
-			t.Fatalf("got %+v", disks)
+		if len(disks) != 1 || disks[0].Mount != "/" {
+			t.Fatalf("the healthy disk should still report: %+v", disks)
 		}
 	case <-time.After(diskTimeout + time.Second):
 		t.Fatal("hung")

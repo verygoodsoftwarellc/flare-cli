@@ -201,6 +201,9 @@ func TestServiceCanReachChecksEveryDirectoryUpTheTree(t *testing.T) {
 	if err := ServiceCanReach("/bin/sh"); err != nil {
 		t.Fatalf("/bin/sh: %v", err)
 	}
+	if err := ServiceCanReach("/tmp/flare-cli"); err == nil {
+		t.Fatal("/tmp is private to the service")
+	}
 	private := filepath.Join(t.TempDir(), "home")
 	os.MkdirAll(private, 0o700)
 	hidden := filepath.Join(private, "flare-cli")

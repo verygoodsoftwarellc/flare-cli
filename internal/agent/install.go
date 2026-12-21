@@ -90,6 +90,12 @@ WantedBy=multi-user.target
 // to others, since the service runs as an unprivileged throwaway user. It's
 // checked before a working install is replaced.
 func ServiceCanReach(binary string) error {
+	// The unit's PrivateTmp gives the service its own empty /tmp.
+	for _, private := range []string{"/tmp/", "/var/tmp/"} {
+		if strings.HasPrefix(binary, private) {
+			return fmt.Errorf("the service can't see %s (it gets its own /tmp): copy flare-cli to /usr/local/bin and run install from there", binary)
+		}
+	}
 	for path := binary; ; path = filepath.Dir(path) {
 		info, err := os.Stat(path)
 		if err != nil {
