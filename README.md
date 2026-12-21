@@ -92,6 +92,37 @@ flare-cli api environments/789/trace_rules -F dry_run=true -f capture=errors
 
 The path may leave out `/api/v1`. `-f` adds a string field and `-F` a typed one (`true`, `false`, `null`, numbers, `@file`, `@-`); fields go in the query string for GET and DELETE and in a JSON body otherwise, and their presence makes the default method POST. `--input` sends a file as the body, `-H` adds a header, and `--paginate` follows `pagination.next`. A response that isn't 2xx prints its body on stderr and exits 1. Run `flare-cli api --help` for the rest.
 
+## Host metrics agent
+
+The flare gem already sends CPU, memory, swap and disk use from inside your Ruby app. `flare-cli agent` does the same for boxes without one, like a database server or a whole Kamal host, and shows up in Flare under **Running Smoothly → Hosts**, with alerts when a disk fills or memory runs out.
+
+It uses your app's `FLARE_KEY`. `--project` and `--environment` should match what the app reports as (the gem uses your Rails app's name, like `shop`, and `RAILS_ENV`), so the host shows up beside it.
+
+See what it would send first:
+
+```sh
+flare-cli agent check
+```
+
+On a Linux server with systemd, install it as a service (it asks for the key, or reads it from a pipe):
+
+```sh
+printf %s "$FLARE_KEY" | sudo flare-cli agent install --project shop
+journalctl -u flare-agent -f
+```
+
+That writes `/etc/flare/agent.env` (owner-only, with the key) and `/etc/systemd/system/flare-agent.service` (a throwaway user that can read `/proc` but write nothing), then starts it. `--dry-run` prints both files instead.
+
+In a container, mount the host and point `--root` at it, so it reports the host rather than itself:
+
+```sh
+docker run -d --restart always --pid host -v /:/hostfs:ro \
+  -e FLARE_KEY -e FLARE_PROJECT=shop -e FLARE_HOST_ROOT=/hostfs \
+  <image with flare-cli> flare-cli agent run
+```
+
+Or run it in the foreground anywhere: `FLARE_KEY=... flare-cli agent run --project shop`. Under a container's CPU or memory limit, the numbers are against that limit. `--disk /data` adds a disk (repeat it for more), and `--hostname` names the host.
+
 ## AI clients
 
 To connect Claude, Codex, Cursor or another AI client to Flare, use Flare's hosted MCP server: see https://flare.am/docs/mcp. `flare-cli mcp` is gone, so if you registered it with `flare-cli mcp install`, remove that entry and add the hosted server instead.

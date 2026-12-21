@@ -1,0 +1,181 @@
+package agent
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+const gib = uint64(1) << 30
+
+type fixture struct {
+	t    *testing.T
+	root string
+	now  float64
+}
+
+func newFixture(t *testing.T) *fixture {
+	return &fixture{t: t, root: t.TempDir()}
+}
+
+func (f *fixture) write(path, content string) {
+	full := filepath.Join(f.root, path)
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *fixture) reader() *Reader {
+	return NewReader(f.root, nil, func() float64 { return f.now })
+}
+
+func (f *fixture) hostCPUs(count int) {
+	content := "cpu  100 0 100 800 0 0 0 0 0 0\n"
+	for i := 0; i < count; i++ {
+		content += "cpu0 10 0 10 80 0 0 0 0 0 0\n"
+	}
+	f.write("proc/stat", content)
+}
+
+func TestHostCPULeavesGuestOutAndCountsIowaitAsIdle(t *testing.T) {
+	f := newFixture(t)
+	f.write("proc/stat", "cpu  100 10 50 800 40 0 0 5 30 0\ncpu0 1 1 1 1 1 0 0 0 0 0\ncpu1 1 1 1 1 1 0 0 0 0 0\n")
+
+	cpu, ok := f.reader().CPU()
+
+	if !ok || cpu.Total != 1005 || cpu.Busy != 165 || cpu.Cores != 2 {
+		t.Fatalf("got %+v %v", cpu, ok)
+	}
+}
+
+func TestHostMemoryUsesMemAvailable(t *testing.T) {
+	f := newFixture(t)
+	f.write("proc/meminfo", "MemTotal: 16777216 kB\nMemFree: 1048576 kB\nMemAvailable: 12582912 kB\nSwapTotal: 2097152 kB\nSwapFree: 1048576 kB\n")
+
+	memory, hasMemory, swap, hasSwap := f.reader().MemoryAndSwap()
+
+	if !hasMemory || memory.Total != 16*gib || memory.Used != 4*gib {
+		t.Fatalf("memory %+v", memory)
+	}
+	if !hasSwap || swap.Total != 2*gib || swap.Used != gib {
+		t.Fatalf("swap %+v", swap)
+	}
+}
+
+func TestCgroupV2MemoryIsTheWorkingSetAgainstTheLimit(t *testing.T) {
+	f := newFixture(t)
+	f.write("proc/meminfo", "MemTotal: 67108864 kB\nMemAvailable: 62914560 kB\nSwapTotal: 0 kB\n")
+	f.write("sys/fs/cgroup/cgroup.controllers", "cpu memory")
+	f.write("sys/fs/cgroup/memory.max", "2147483648")
+	f.write("sys/fs/cgroup/memory.current", "1610612736")
+	f.write("sys/fs/cgroup/memory.stat", "anon 1\ninactive_file 536870912\n")
+
+	memory, ok, _, hasSwap := f.reader().MemoryAndSwap()
+
+	if !ok || memory.Total != 2*gib || memory.Used != gib || hasSwap {
+		t.Fatalf("got %+v %v swap %v", memory, ok, hasSwap)
+	}
+}
+
+func TestCgroupMemoryMaxOrAboveTheHostIsTheHost(t *testing.T) {
+	for _, limit := range []string{"max", "9223372036854771712", "137438953472"} {
+		f := newFixture(t)
+		f.write("proc/meminfo", "MemTotal: 67108864 kB\nMemAvailable: 62914560 kB\n")
+		f.write("sys/fs/cgroup/cgroup.controllers", "cpu memory")
+		f.write("sys/fs/cgroup/memory.max", limit)
+		f.write("sys/fs/cgroup/memory.current", "1073741824")
+
+		memory, _, _, _ := f.reader().MemoryAndSwap()
+
+		if memory.Total != 64*gib {
+			t.Fatalf("limit %s: got %+v", limit, memory)
+		}
+	}
+}
+
+func TestCgroupV1MemoryLimitLikeHeroku(t *testing.T) {
+	f := newFixture(t)
+	f.write("proc/meminfo", "MemTotal: 67108864 kB\nMemAvailable: 62914560 kB\n")
+	f.write("sys/fs/cgroup/memory/memory.limit_in_bytes", "536870912")
+	f.write("sys/fs/cgroup/memory/memory.usage_in_bytes", "419430400")
+	f.write("sys/fs/cgroup/memory/memory.stat", "cache 1\ntotal_inactive_file 104857600\n")
+
+	memory, ok, _, _ := f.reader().MemoryAndSwap()
+
+	if !ok || memory.Total != 512<<20 || memory.Used != 300<<20 {
+		t.Fatalf("got %+v", memory)
+	}
+}
+
+func TestCgroupV2CPUQuotaAndTighterCpuset(t *testing.T) {
+	f := newFixture(t)
+	f.hostCPUs(8)
+	f.write("sys/fs/cgroup/cgroup.controllers", "cpu")
+	f.write("sys/fs/cgroup/cpu.max", "150000 100000")
+	f.write("sys/fs/cgroup/cpu.stat", "usage_usec 3000000\nnr_periods 50\nnr_throttled 5\n")
+	f.now = 10_000_000
+
+	cpu, ok := f.reader().CPU()
+	if !ok || cpu.Cores != 1.5 || cpu.Busy != 3_000_000 || cpu.Total != 15_000_000 || cpu.Periods != 50 || cpu.Throttled != 5 {
+		t.Fatalf("got %+v", cpu)
+	}
+
+	f.write("sys/fs/cgroup/cpu.max", "400000 100000")
+	f.write("sys/fs/cgroup/cpuset.cpus.effective", "0-1")
+	if cpu, _ := f.reader().CPU(); cpu.Cores != 2 {
+		t.Fatalf("cpuset should win: %+v", cpu)
+	}
+}
+
+func TestCgroupV1QuotaOfMinusOneIsTheHost(t *testing.T) {
+	f := newFixture(t)
+	f.hostCPUs(2)
+	f.write("sys/fs/cgroup/cpu,cpuacct/cpu.cfs_quota_us", "-1")
+	f.write("sys/fs/cgroup/cpu,cpuacct/cpu.cfs_period_us", "100000")
+	f.write("sys/fs/cgroup/cpu,cpuacct/cpuacct.usage", "5000000000")
+
+	if cpu, _ := f.reader().CPU(); cpu.Cores != 2 || cpu.Total != 1000 {
+		t.Fatalf("got %+v", cpu)
+	}
+}
+
+func TestNothingReadableIsNothing(t *testing.T) {
+	reader := newFixture(t).reader()
+
+	if _, ok := reader.CPU(); ok {
+		t.Fatal("cpu")
+	}
+	if _, hasMemory, _, hasSwap := reader.MemoryAndSwap(); hasMemory || hasSwap {
+		t.Fatal("memory or swap")
+	}
+}
+
+func TestDisksUnderRootLabeledByPath(t *testing.T) {
+	f := newFixture(t)
+	reader := f.reader()
+	reader.DiskPaths = []string{"/", "/missing"}
+
+	disks := reader.Disks()
+
+	if len(disks) != 1 || disks[0].Mount != "/" || disks[0].Total == 0 || disks[0].Used > disks[0].Total {
+		t.Fatalf("got %+v", disks)
+	}
+}
+
+func TestAHungDiskIsNotReadAgain(t *testing.T) {
+	reader := newFixture(t).reader()
+	reader.DiskPaths = []string{"/"}
+	block := make(chan struct{})
+	defer close(block)
+	reader.statfs = func(string) (Usage, error) { <-block; return Usage{}, nil }
+
+	if disks := reader.Disks(); len(disks) != 0 || !reader.diskHung {
+		t.Fatalf("got %+v hung=%v", disks, reader.diskHung)
+	}
+	if disks := reader.Disks(); disks != nil {
+		t.Fatal("read again after hanging")
+	}
+}
