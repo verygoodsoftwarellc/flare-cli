@@ -3,6 +3,7 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -172,17 +173,44 @@ func TestDisksUnderRootLabeledByPath(t *testing.T) {
 	}
 }
 
-func TestAHungDiskIsNotReadAgain(t *testing.T) {
-	reader := newFixture(t).reader()
-	reader.DiskPaths = []string{"/"}
+func TestAHungDiskIsSkippedAndTheOthersStillRead(t *testing.T) {
+	f := newFixture(t)
+	reader := f.reader()
+	reader.DiskPaths = []string{"/nfs", "/"}
 	block := make(chan struct{})
 	defer close(block)
-	reader.statfs = func(string) (Usage, error) { <-block; return Usage{}, nil }
-
-	if disks := reader.Disks(); len(disks) != 0 || !reader.diskHung {
-		t.Fatalf("got %+v hung=%v", disks, reader.diskHung)
+	calls := map[string]int{}
+	var lock sync.Mutex
+	reader.statfs = func(path string) (Usage, error) {
+		lock.Lock()
+		calls[path]++
+		lock.Unlock()
+		if path == filepath.Join(f.root, "/nfs") {
+			<-block
+		}
+		return Usage{Used: 1, Total: 2}, nil
 	}
-	if disks := reader.Disks(); disks != nil {
-		t.Fatal("read again after hanging")
+
+	first := reader.Disks()
+	second := reader.Disks()
+	lock.Lock()
+	defer lock.Unlock()
+
+	if len(first) != 1 || first[0].Mount != "/" || len(second) != 1 || calls[filepath.Join(f.root, "/nfs")] != 1 {
+		t.Fatalf("first %+v second %+v calls %v", first, second, calls)
+	}
+}
+
+func TestCgroupSwapMaxZeroIsNoSwap(t *testing.T) {
+	f := newFixture(t)
+	f.write("proc/meminfo", "MemTotal: 67108864 kB\nMemAvailable: 62914560 kB\nSwapTotal: 8388608 kB\nSwapFree: 8388608 kB\n")
+	f.write("sys/fs/cgroup/cgroup.controllers", "memory")
+	f.write("sys/fs/cgroup/memory.max", "1073741824")
+	f.write("sys/fs/cgroup/memory.current", "1")
+	f.write("sys/fs/cgroup/memory.swap.current", "0")
+	f.write("sys/fs/cgroup/memory.swap.max", "0")
+
+	if _, swap := f.reader().MemoryAndSwap(); swap.Total != 0 {
+		t.Fatalf("got %+v", swap)
 	}
 }

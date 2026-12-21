@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -46,8 +47,14 @@ func (agent *Agent) Run(ctx context.Context) {
 	fmt.Fprintf(agent.Log, "Reporting %s to %s / %s every %s\n", agent.Sampler.Hostname, agent.Destination.Project, agent.Destination.Environment, agent.Interval)
 	ticker := time.NewTicker(agent.Interval)
 	defer ticker.Stop()
+	empty := false
 	for {
-		if err := agent.Send(ctx, agent.Sampler.Sample(time.Now())); err != nil && ctx.Err() == nil {
+		metrics := agent.Sampler.Sample(time.Now())
+		if len(metrics) == 0 && !empty {
+			fmt.Fprintf(agent.Log, "flare agent: nothing to send: can't read /proc or /sys under %s\n", agent.Sampler.Reader.Root)
+		}
+		empty = len(metrics) == 0
+		if err := agent.Send(ctx, metrics); err != nil && ctx.Err() == nil {
 			fmt.Fprintf(agent.Log, "flare agent: %v\n", err)
 		}
 		select {
@@ -78,7 +85,11 @@ func (agent *Agent) Send(ctx context.Context, metrics []Metric) error {
 	agent.gzip.Write(payload)
 	agent.gzip.Close()
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(agent.Destination.URL, "/")+"/api/metrics", &body)
+	endpoint, err := url.Parse(agent.Destination.URL)
+	if err != nil {
+		return err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.JoinPath("api/metrics").String(), &body)
 	if err != nil {
 		return err
 	}

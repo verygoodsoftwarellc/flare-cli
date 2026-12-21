@@ -44,12 +44,12 @@ type Reader struct {
 	statfs    func(path string) (Usage, error)
 	v2        bool
 	hostCores float64
-	diskHung  bool
+	hung      map[string]bool
 }
 
 func NewReader(root string, diskPaths []string) *Reader {
 	start := time.Now()
-	reader := &Reader{Root: root, DiskPaths: diskPaths, statfs: statfs,
+	reader := &Reader{Root: root, DiskPaths: diskPaths, statfs: statfs, hung: map[string]bool{},
 		Now: func() float64 { return float64(time.Since(start).Microseconds()) }}
 	reader.v2 = reader.exists("sys/fs/cgroup/cgroup.controllers")
 	return reader
@@ -242,7 +242,8 @@ func (reader *Reader) cgroupSwap(hostTotal uint64) (Usage, bool) {
 		}
 	}
 	total := hostTotal
-	if hasLimit && limit > 0 && (total == 0 || uint64(limit) < total) {
+	if hasLimit && limit >= 0 && (total == 0 || uint64(limit) < total) {
+		// memory.swap.max 0 is swap turned off for the container.
 		total = uint64(limit)
 	}
 	if !hasUsed || total == 0 {

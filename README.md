@@ -104,7 +104,7 @@ See what it would send first:
 flare-cli agent check
 ```
 
-On a Linux server with systemd, install it as a service (it asks for the key, or reads it from a pipe):
+On a Linux server with systemd, install it as a service. The key comes from `FLARE_KEY` or a pipe, so it stays out of your shell history:
 
 ```sh
 printf %s "$FLARE_KEY" | sudo flare-cli agent install --project shop

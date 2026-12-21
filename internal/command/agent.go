@@ -104,8 +104,8 @@ func newAgentCommand(options *rootOptions) *cobra.Command {
 		Use:   "install",
 		Short: "Run the agent as a systemd service on this host",
 		Long: "Writes /etc/flare/agent.env (owner-only, with FLARE_KEY and these settings) and " +
-			"/etc/systemd/system/flare-agent.service, then starts flare-agent. Needs root. The key comes from FLARE_KEY, or " +
-			"it asks for it (or reads it from a pipe), so it stays out of your shell history. Run it again to change settings.",
+			"/etc/systemd/system/flare-agent.service, then starts flare-agent. Needs root. The key comes from FLARE_KEY or a " +
+			"pipe, so it stays out of your shell history. Run it again to change settings.",
 		Example: "  printf %s \"$FLARE_KEY\" | sudo flare-cli agent install --project shop --disk /,/data",
 		RunE: func(command *cobra.Command, _ []string) error {
 			installer := agent.NewInstaller()
@@ -125,9 +125,9 @@ func newAgentCommand(options *rootOptions) *cobra.Command {
 			if err := requireSystemdRoot(); err != nil {
 				return err
 			}
+			// Piped in, never typed: a typed key would echo into scrollback.
 			key := strings.TrimSpace(os.Getenv("FLARE_KEY"))
-			if key == "" {
-				fmt.Fprint(options.errors, "Flare key (the FLARE_KEY your app uses): ")
+			if key == "" && !isTerminal(options.input) {
 				line, _ := bufio.NewReader(options.input).ReadString('\n')
 				key = strings.TrimSpace(line)
 			}
@@ -188,6 +188,15 @@ func (options *agentOptions) envValues() map[string]string {
 		"FLARE_PROJECT": options.project, "FLARE_ENVIRONMENT": options.environment, "FLARE_HOSTNAME": options.hostname,
 		"FLARE_DISKS": strings.Join(options.disks, ","), "FLARE_URL": os.Getenv("FLARE_URL"),
 	}
+}
+
+func isTerminal(input any) bool {
+	file, ok := input.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := file.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
 func requireSystemdRoot() error {
