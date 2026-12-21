@@ -3,6 +3,7 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 )
@@ -160,16 +161,19 @@ func TestDisksUnderRootLabeledByPath(t *testing.T) {
 	f := newFixture(t)
 	reader := f.reader()
 	reader.DiskPaths = []string{"/", "/data"}
-	var asked []string
+	asked := make(chan string, 2)
 	reader.statfs = func(path string) (Usage, error) {
-		asked = append(asked, path)
+		asked <- path
 		return Usage{Used: 1, Total: 4}, nil
 	}
 
 	disks := reader.Disks()
 
-	if len(disks) != 2 || disks[1].Mount != "/data" || disks[1].Total != 4 || asked[1] != filepath.Join(f.root, "/data") {
-		t.Fatalf("got %+v asked %v", disks, asked)
+	if len(disks) != 2 || disks[1].Mount != "/data" || disks[1].Total != 4 {
+		t.Fatalf("got %+v", disks)
+	}
+	if paths := []string{<-asked, <-asked}; !slices.Contains(paths, filepath.Join(f.root, "/data")) {
+		t.Fatalf("asked %v", paths)
 	}
 }
 
@@ -196,7 +200,7 @@ func TestAHungDiskIsSkippedAndTheOthersStillRead(t *testing.T) {
 	lock.Lock()
 	defer lock.Unlock()
 
-	if len(first) != 1 || first[0].Mount != "/" || len(second) != 1 || calls[filepath.Join(f.root, "/nfs")] != 1 {
+	if len(first) != 1 || first[0].Mount != "/" || len(second) != 1 || calls[filepath.Join(f.root, "/nfs")] != 1 || calls[filepath.Join(f.root, "/")] != 2 {
 		t.Fatalf("first %+v second %+v calls %v", first, second, calls)
 	}
 }

@@ -147,22 +147,7 @@ func newAgentCommand(options *rootOptions) *cobra.Command {
 	install.bindHost(installCommand, false)
 	installCommand.Flags().BoolVar(&dryRun, "dry-run", false, "print the files instead of writing them")
 
-	uninstallCommand := &cobra.Command{
-		Use:   "uninstall",
-		Short: "Stop the flare-agent service and remove its files",
-		RunE: func(command *cobra.Command, _ []string) error {
-			if err := requireSystemdRoot(); err != nil {
-				return err
-			}
-			if err := agent.NewInstaller().Uninstall(command.Context()); err != nil {
-				return err
-			}
-			fmt.Fprintln(options.output, "flare-agent is stopped and removed.")
-			return nil
-		},
-	}
-
-	parent.AddCommand(runCommand, checkCommand, installCommand, uninstallCommand)
+	parent.AddCommand(runCommand, checkCommand, installCommand)
 	return parent
 }
 

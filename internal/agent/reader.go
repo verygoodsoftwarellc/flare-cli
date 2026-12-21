@@ -242,8 +242,8 @@ func (reader *Reader) cgroupSwap(hostTotal uint64) (Usage, bool) {
 		}
 	}
 	total := hostTotal
-	if hasLimit && limit >= 0 && (total == 0 || uint64(limit) < total) {
-		// memory.swap.max 0 is swap turned off for the container.
+	if hasLimit && (limit > 0 || reader.v2 && limit == 0) && (total == 0 || uint64(limit) < total) {
+		// v2's memory.swap.max 0 is swap turned off for the container.
 		total = uint64(limit)
 	}
 	if !hasUsed || total == 0 {

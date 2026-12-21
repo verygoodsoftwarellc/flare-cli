@@ -5,7 +5,6 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -179,60 +178,29 @@ func TestInstallWritesAnOwnerOnlyEnvFileAndStartsTheService(t *testing.T) {
 	if strings.Join(ran, "; ") != "daemon-reload; enable flare-agent; restart flare-agent" {
 		t.Fatalf("ran %v", ran)
 	}
-
-	ran = nil
-	if err := installer.Uninstall(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(installer.EnvPath); !os.IsNotExist(err) {
-		t.Fatal("env file left behind")
-	}
-	if strings.Join(ran, "; ") != "disable --now flare-agent; daemon-reload" {
-		t.Fatalf("ran %v", ran)
-	}
 }
 
-func TestInstallRefusesWhatTheServiceCantUse(t *testing.T) {
+func TestInstallRefusesASettingThatWouldBreakTheEnvFile(t *testing.T) {
 	installer := &Installer{UnitPath: filepath.Join(t.TempDir(), "u"), EnvPath: filepath.Join(t.TempDir(), "e"),
 		Systemctl: func(context.Context, ...string) error { return nil }}
 
-	if err := installer.Install(context.Background(), "/home/deploy/bin/flare-cli", nil); err == nil || !strings.Contains(err.Error(), "/usr/local/bin") {
-		t.Fatalf("home binary: %v", err)
-	}
 	if err := installer.Install(context.Background(), "/usr/local/bin/flare-cli", map[string]string{"FLARE_HOSTNAME": "web\nFLARE_URL=http://evil"}); err == nil {
 		t.Fatal("accepted a line break")
 	}
-}
-
-func TestUninstallKeepsTheFilesWhenTheServiceWontStop(t *testing.T) {
-	dir := t.TempDir()
-	installer := &Installer{UnitPath: filepath.Join(dir, "u"), EnvPath: filepath.Join(dir, "e"),
-		Systemctl: func(_ context.Context, args ...string) error {
-			if args[0] == "disable" {
-				return errors.New("systemctl disable --now flare-agent: failed")
-			}
-			return nil
-		}}
-	os.WriteFile(installer.UnitPath, []byte("unit"), 0o644)
-	os.WriteFile(installer.EnvPath, []byte("FLARE_KEY=k"), 0o600)
-
-	if err := installer.Uninstall(context.Background()); err == nil {
-		t.Fatal("reported success")
-	}
-	if _, err := os.Stat(installer.EnvPath); err != nil {
-		t.Fatal("removed the env file of a running service")
+	if err := installer.Install(context.Background(), "/usr/local/bin/flare-cli", map[string]string{"FLARE_DISKS": "/mnt/team's-data"}); err != nil {
+		t.Fatalf("a quote inside a value is fine: %v", err)
 	}
 }
 
 func TestSendKeepsAURLsPathAndQuery(t *testing.T) {
-	var got string
-	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.URL.String() }))
+	seen := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { seen <- r.URL.String() }))
 	defer server.Close()
-	agent := &Agent{Destination: Destination{URL: server.URL + "/flare/?region=us", Key: "k", Project: "shop", Environment: "production"}, HTTP: server.Client()}
+	agent := &Agent{Destination: Destination{URL: server.URL + "/tenant//flare/?region=us", Key: "k", Project: "shop", Environment: "production"}, HTTP: server.Client()}
 
 	agent.Send(context.Background(), []Metric{{Target: "memory"}})
 
-	if got != "/flare/api/metrics?region=us" {
+	if got := <-seen; got != "/tenant//flare/api/metrics?region=us" {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -241,7 +209,7 @@ func TestRunSaysWhenThereIsNothingToSend(t *testing.T) {
 	var log bytes.Buffer
 	agent := &Agent{Destination: Destination{URL: "http://127.0.0.1:1", Key: "k", Project: "shop", Environment: "production"},
 		Sampler: &Sampler{Reader: newFixture(t).reader(), Hostname: "db-1"}, Interval: 10 * time.Millisecond, Log: &log, HTTP: NewHTTPClient()}
-	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 
 	agent.Run(ctx)

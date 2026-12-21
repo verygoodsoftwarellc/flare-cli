@@ -111,7 +111,7 @@ printf %s "$FLARE_KEY" | sudo flare-cli agent install --project shop
 journalctl -u flare-agent -f
 ```
 
-That writes `/etc/flare/agent.env` (owner-only, with the key and your settings) and `/etc/systemd/system/flare-agent.service` (a throwaway user that can read `/proc` but write nothing), then starts it. `--disk /,/data` reports more disks, `--hostname` names the host, and running it again changes them. `--dry-run` prints both files instead, and `sudo flare-cli agent uninstall` stops and removes it.
+That writes `/etc/flare/agent.env` (owner-only, with the key and your settings) and `/etc/systemd/system/flare-agent.service` (a throwaway user that can read `/proc` but write nothing), then starts it. `--disk /,/data` reports more disks, `--hostname` names the host, and running it again changes them. `--dry-run` prints both files instead. To remove it: `sudo systemctl disable --now flare-agent && sudo rm /etc/systemd/system/flare-agent.service /etc/flare/agent.env`.
 
 In a container, mount the host and point `--root` at it, so it reports the host rather than itself:
 

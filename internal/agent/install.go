@@ -27,7 +27,7 @@ func NewInstaller() *Installer {
 // Install writes the env file and the unit, then enables and starts the
 // service. Running it again replaces both and restarts.
 func (installer *Installer) Install(ctx context.Context, binary string, values map[string]string) error {
-	if err := installable(binary, values); err != nil {
+	if err := installable(values); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(installer.EnvPath), 0o755); err != nil {
@@ -45,23 +45,6 @@ func (installer *Installer) Install(ctx context.Context, binary string, values m
 		}
 	}
 	return nil
-}
-
-// Uninstall stops the service and removes both files. Anything already gone
-// is fine, but a service that won't stop keeps its files, since it's still
-// sending with the key it loaded.
-func (installer *Installer) Uninstall(ctx context.Context) error {
-	if _, err := os.Stat(installer.UnitPath); err == nil {
-		if err := installer.Systemctl(ctx, "disable", "--now", "flare-agent"); err != nil {
-			return err
-		}
-	}
-	for _, path := range []string{installer.UnitPath, installer.EnvPath} {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	}
-	return installer.Systemctl(ctx, "daemon-reload")
 }
 
 // Unit runs `<binary> agent run` as a throwaway user that can read /proc
@@ -94,18 +77,12 @@ WantedBy=multi-user.target
 `, strconv.Quote(binary), installer.EnvPath)
 }
 
-// The service runs as a throwaway user with home directories hidden, so the
-// binary has to live somewhere it can reach, and each setting has to be one
-// plain line systemd reads as written.
-func installable(binary string, values map[string]string) error {
-	for _, private := range []string{"/home/", "/root/", "/run/user/"} {
-		if strings.HasPrefix(binary, private) {
-			return fmt.Errorf("%s is in a private directory the service can't read: copy flare-cli to /usr/local/bin and run install from there", binary)
-		}
-	}
+// Each setting has to be one line systemd reads as written: a line break
+// would start another variable and a leading quote would start quoting.
+func installable(values map[string]string) error {
 	for name, value := range values {
-		if strings.ContainsAny(value, "\n\r\"'\\") {
-			return errors.New(name + " can't contain line breaks, quotes or backslashes")
+		if strings.ContainsAny(value, "\n\r") || strings.HasPrefix(value, "\"") || strings.HasPrefix(value, "'") {
+			return errors.New(name + " can't contain a line break or start with a quote")
 		}
 	}
 	return nil

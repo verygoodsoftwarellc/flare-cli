@@ -47,13 +47,19 @@ func (agent *Agent) Run(ctx context.Context) {
 	fmt.Fprintf(agent.Log, "Reporting %s to %s / %s every %s\n", agent.Sampler.Hostname, agent.Destination.Project, agent.Destination.Environment, agent.Interval)
 	ticker := time.NewTicker(agent.Interval)
 	defer ticker.Stop()
-	empty := false
+	// The first sample can be empty where only CPU is readable, since CPU
+	// needs two readings; after that, nothing means nothing readable.
+	// Said once per stretch of nothing.
+	samples, warned := 0, false
 	for {
 		metrics := agent.Sampler.Sample(time.Now())
-		if len(metrics) == 0 && !empty {
-			fmt.Fprintf(agent.Log, "flare agent: nothing to send: can't read /proc or /sys under %s\n", agent.Sampler.Reader.Root)
+		samples++
+		if len(metrics) > 0 {
+			warned = false
+		} else if samples > 1 && !warned {
+			fmt.Fprintf(agent.Log, "flare agent: nothing to send: is /proc readable under %s?\n", agent.Sampler.Reader.Root)
+			warned = true
 		}
-		empty = len(metrics) == 0
 		if err := agent.Send(ctx, metrics); err != nil && ctx.Err() == nil {
 			fmt.Fprintf(agent.Log, "flare agent: %v\n", err)
 		}
@@ -89,7 +95,9 @@ func (agent *Agent) Send(ctx context.Context, metrics []Metric) error {
 	if err != nil {
 		return err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.JoinPath("api/metrics").String(), &body)
+	endpoint.Path = strings.TrimSuffix(endpoint.Path, "/") + "/api/metrics"
+	endpoint.RawPath = ""
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), &body)
 	if err != nil {
 		return err
 	}
