@@ -113,6 +113,8 @@ journalctl -u flare-agent -f
 
 That writes `/etc/flare/agent.env` (owner-only, with the key and your settings) and `/etc/systemd/system/flare-agent.service` (a throwaway user that can read `/proc` but write nothing), then starts it. `--disk /,/data` reports more disks, `--hostname` names the host, and running it again changes them. `--dry-run` prints both files instead. To remove it: `sudo systemctl disable --now flare-agent && sudo rm /etc/systemd/system/flare-agent.service /etc/flare/agent.env`.
 
+A Ruby app on the same server using the flare gem with the same key, project and environment leaves host metrics to the agent while it runs, and picks them back up within a minute if it stops. The server shows up once, under the agent's name. Apps in containers keep reporting their own container, against its limits.
+
 In a container, mount the host and point `--root` at it, so it reports the host rather than itself:
 
 ```sh

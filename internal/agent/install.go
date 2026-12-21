@@ -72,6 +72,7 @@ EnvironmentFile=%s
 Restart=always
 RestartSec=10
 DynamicUser=yes
+RuntimeDirectory=flare-agent
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only

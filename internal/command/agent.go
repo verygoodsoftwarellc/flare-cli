@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -66,7 +67,8 @@ func newAgentCommand(options *rootOptions) *cobra.Command {
 			}
 			ctx, stop := signal.NotifyContext(command.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			(&agent.Agent{Destination: destination, Sampler: run.sampler(), Interval: time.Minute, Log: options.errors, HTTP: agent.NewHTTPClient()}).Run(ctx)
+			lockPath := filepath.Join(agent.HostLockDir, agent.HostLockName(destination))
+			(&agent.Agent{Destination: destination, Sampler: run.sampler(), Interval: time.Minute, Log: options.errors, HTTP: agent.NewHTTPClient(), LockPath: lockPath}).Run(ctx)
 			return nil
 		},
 	}
@@ -139,6 +141,7 @@ func newAgentCommand(options *rootOptions) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(options.output, "flare-agent is running and reports %s to %s / %s once a minute.\n", agent.Hostname(install.hostname, "/"), install.project, install.environment)
+			fmt.Fprintln(options.output, "Apps on this machine using the flare gem leave host metrics to it.")
 			fmt.Fprintln(options.output, "Logs: journalctl -u flare-agent -f")
 			return nil
 		},

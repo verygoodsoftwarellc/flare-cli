@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -30,7 +31,9 @@ type Agent struct {
 	Interval    time.Duration
 	Log         io.Writer
 	HTTP        *http.Client
-	gzip        *gzip.Writer
+	// LockPath, when set, is held while the agent runs (HostLockName).
+	LockPath string
+	gzip     *gzip.Writer
 }
 
 // NewHTTPClient never follows a redirect, so the key and body only ever go
@@ -51,7 +54,18 @@ func (agent *Agent) Run(ctx context.Context) {
 	// needs two readings; after that, nothing means nothing readable.
 	// Said once per stretch of nothing.
 	samples, warned := 0, false
+	// Tried every interval: an app checking the lock at the same moment
+	// holds it shared for an instant.
+	var lock *os.File
+	defer func() {
+		if lock != nil {
+			lock.Close()
+		}
+	}()
 	for {
+		if lock == nil && agent.LockPath != "" {
+			lock, _ = holdHostLock(agent.LockPath)
+		}
 		metrics := agent.Sampler.Sample(time.Now())
 		samples++
 		if len(metrics) > 0 {
