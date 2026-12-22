@@ -71,9 +71,8 @@ type Window struct {
 
 type Overview struct {
 	Environment Environment `json:"environment"`
-	Window
-	Changes    []Change    `json:"changes,omitempty"`
-	Namespaces []Namespace `json:"namespaces"`
+	Changes     []Change    `json:"changes,omitempty"`
+	Namespaces  []Namespace `json:"namespaces"`
 }
 
 // Stats are totals over a window: sum and avg in milliseconds, error_rate a percentage.
@@ -96,7 +95,7 @@ type Series struct {
 }
 
 // SeriesEnvelope is shared by every series-shaped response. Buckets lists the
-// bucket start times every Series in the response is aligned to.
+// bucket start times Series is aligned to.
 type SeriesEnvelope struct {
 	Environment Environment `json:"environment"`
 	Namespace   string      `json:"namespace"`
@@ -155,7 +154,6 @@ type OverviewsResponse struct {
 }
 
 type NamespaceResponse struct {
-	Window
 	Operations []Metric   `json:"operations"`
 	Pagination Pagination `json:"pagination"`
 }
