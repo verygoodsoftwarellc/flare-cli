@@ -415,7 +415,8 @@ func newNamespaceCommand(options *rootOptions) *cobra.Command {
 		Long: "The Flare namespace page's operations table. Web and job tables add 95% UNDER, the bucket edge 95% of " +
 			"measured requests finished within; it is blank when fewer than 90% of requests were measured.",
 		RunE: func(command *cobra.Command, _ []string) error {
-			if err := errors.Join(scope.validate(true), oneOf("sort", sort, namespaceSorts), page.validate()); err != nil {
+			if err := errors.Join(scope.validate(true), oneOf("sort", sort, namespaceSorts), oneOf("direction", direction, directions),
+				page.validate()); err != nil {
 				return err
 			}
 			latency := slices.Contains(operationNamespaces, scope.Namespace)
