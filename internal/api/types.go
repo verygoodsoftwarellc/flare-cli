@@ -438,8 +438,22 @@ type Alert struct {
 		ErrorClass string `json:"error_class"`
 		Message    string `json:"message"`
 		Location   string `json:"location"`
+		// Count, HourlyAverage and BaselineHours are set on spikes;
+		// NewCount and NewOperations (the first few) on sprays.
+		Count         *int64   `json:"count"`
+		HourlyAverage float64  `json:"hourly_average"`
+		BaselineHours int64    `json:"baseline_hours"`
+		NewCount      int64    `json:"new_operation_count"`
+		NewOperations []string `json:"new_operations"`
 	} `json:"error"`
 	URL string `json:"url"`
+	// HeartbeatID and DueAt are set on heartbeat alerts, LastSeenAt once it
+	// has run, and a failed run's ExitCode and Message when it sent them.
+	HeartbeatID *int64  `json:"heartbeat_id"`
+	DueAt       *string `json:"due_at"`
+	LastSeenAt  *string `json:"last_seen_at"`
+	ExitCode    *int64  `json:"exit_code"`
+	Message     string  `json:"message"`
 }
 
 type AlertsResponse struct {

@@ -3,9 +3,11 @@ package command
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -47,7 +49,9 @@ func newAlertsListCommand(options *rootOptions) *cobra.Command {
 		Use:   "list",
 		Short: "List an environment's alerts, newest first",
 		Long: "Kind is fast_burn (failing now), slow_burn (failing for hours), silence (no traffic), deploy_regression " +
-			"(bad deploy), new_error, or error_regression (a resolved error came back); severity is needs_you or worth_a_look; " +
+			"(bad deploy), new_error, error_regression (a resolved error came back), error_spike (an error far above its usual " +
+			"hourly count), error_spray (an error spreading to operations it hadn't hit), or missed_heartbeat and failed_heartbeat " +
+			"(a job's run never came or failed); severity is needs_you or worth_a_look; " +
 			"state is firing, resolved, or reported (deploy regressions and error alerts, which never resolve). " +
 			"--state filters. Read one with `alerts view`.",
 		RunE: func(command *cobra.Command, _ []string) error {
@@ -90,8 +94,8 @@ func newAlertsViewCommand(options *rootOptions) *cobra.Command {
 		Use:   "view <id>",
 		Short: "Show one alert",
 		Long: "One alert by id, from `alerts list` or a webhook or Slack message: kind, severity, state, the operation, " +
-			"when it started and resolved, its numbers (burn and failure rates, or the deploy's before and after with " +
-			"--json) and a link to its chart.",
+			"when it started and resolved, its numbers (burn and failure rates, an error spike's or spread's counts, a " +
+			"heartbeat's expected and last run, or the deploy's before and after with --json) and a link to its chart.",
 		Args: idArgument("alert"),
 		RunE: func(command *cobra.Command, args []string) error {
 			return show(command.Context(), options, get(recordPath("alerts", parseID(args), ""), nil), func(alert api.Alert) error {
@@ -109,6 +113,8 @@ func newAlertsViewCommand(options *rootOptions) *cobra.Command {
 				if alert.PriorCount != nil {
 					fields = append(fields, [2]string{"Prior count", fmt.Sprintf("%d in %d minutes", *alert.PriorCount, alert.WindowMinutes)})
 				}
+				fields = append(fields, [2]string{"Heartbeat", formatInt(alert.HeartbeatID)}, [2]string{"Expected", optionalTime(alert.DueAt)},
+					[2]string{"Last run", optionalTime(alert.LastSeenAt)}, [2]string{"Failure", heartbeatFailure(alert)})
 				if alert.Change != nil {
 					fields = append(fields, [2]string{"Deploy", alert.Change.Revision + " at " + localTime(alert.Change.OccurredAt)})
 				}
@@ -116,6 +122,7 @@ func newAlertsViewCommand(options *rootOptions) *cobra.Command {
 					fields = append(fields, [2]string{"Suspect deploy", alert.SuspectChange.Revision + " at " + localTime(alert.SuspectChange.OccurredAt)})
 				}
 				if alert.Error != nil {
+					fields = append(fields, surgeFields(alert)...)
 					fields = append(fields, [2]string{"Error", strings.TrimSpace(fmt.Sprintf("%d %s %s", alert.Error.ID, alert.Error.ErrorClass, alert.Error.Location))},
 						[2]string{"Message", alert.Error.Message})
 				}
@@ -123,6 +130,42 @@ func newAlertsViewCommand(options *rootOptions) *cobra.Command {
 			})
 		},
 	}
+}
+
+// surgeFields are an error spike's or spread's numbers, worded as its alert
+// in Flare words them.
+func surgeFields(alert api.Alert) [][2]string {
+	surge := alert.Error
+	if surge.Count != nil {
+		usually := strconv.FormatFloat(math.Round(surge.HourlyAverage*10)/10, 'f', -1, 64)
+		if usually == "0" {
+			usually = "close to none"
+		} else {
+			usually += " an hour"
+		}
+		return [][2]string{{"Spike", fmt.Sprintf("%d this hour, usually %s (averaged over %d hours)", *surge.Count, usually, surge.BaselineHours)}}
+	}
+	if surge.NewCount == 0 {
+		return nil
+	}
+	operations := strings.Join(surge.NewOperations, ", ")
+	if more := surge.NewCount - int64(len(surge.NewOperations)); more > 0 && operations != "" {
+		operations += fmt.Sprintf(" and %d more", more)
+	}
+	return [][2]string{{"Spread", fmt.Sprintf("Hit %d new operations this hour", surge.NewCount)}, {"New operations", operations}}
+}
+
+// heartbeatFailure is what a failed run sent, as Flare words it: "Exit code
+// 2: disk full".
+func heartbeatFailure(alert api.Alert) string {
+	var parts []string
+	if alert.ExitCode != nil {
+		parts = append(parts, fmt.Sprintf("Exit code %d", *alert.ExitCode))
+	}
+	if strings.TrimSpace(alert.Message) != "" {
+		parts = append(parts, alert.Message)
+	}
+	return strings.Join(parts, ": ")
 }
 
 // windowValues lists per-window numbers, such as burn rate by 1h and 5m,
