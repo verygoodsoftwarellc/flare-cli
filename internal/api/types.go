@@ -19,13 +19,10 @@ type Environment struct {
 	ID        int64  `json:"id"`
 	ProjectID int64  `json:"project_id"`
 	Name      string `json:"name"`
-	// Kind is production or other.
-	Kind string `json:"kind,omitempty"`
 }
 
-// Selector identifies one operation (or one group of a generic query)
-// precisely enough to pass back as a filter. Blank parts are omitted by the
-// server.
+// Selector identifies one group of a generic query precisely enough to pass
+// back as a filter. Blank parts are omitted by the server.
 type Selector struct {
 	Namespace string `json:"namespace,omitempty"`
 	Service   string `json:"service,omitempty"`
@@ -43,13 +40,12 @@ type SloRates struct {
 
 type Metric struct {
 	SloRates
-	Operation string    `json:"operation,omitempty"`
-	Selector  *Selector `json:"selector,omitempty"`
-	Impact    float64   `json:"impact"`
-	Count     int64     `json:"count"`
-	Sum       int64     `json:"sum"`
-	Avg       float64   `json:"avg"`
-	ErrorRate float64   `json:"error_rate"`
+	Operation string  `json:"operation,omitempty"`
+	Impact    float64 `json:"impact"`
+	Count     int64   `json:"count"`
+	Sum       int64   `json:"sum"`
+	Avg       float64 `json:"avg"`
+	ErrorRate float64 `json:"error_rate"`
 	// UnderMs is the bucket edge 50%, 95% and 99% of measured requests
 	// finished within, keyed "50", "95" and "99", on web and job namespace
 	// rows. It is null when fewer than 90% were measured, and a percent is
@@ -59,7 +55,6 @@ type Metric struct {
 
 type Namespace struct {
 	Namespace  string   `json:"namespace"`
-	Impact     float64  `json:"impact"`
 	Count      int64    `json:"count"`
 	Sum        int64    `json:"sum"`
 	Avg        float64  `json:"avg"`
@@ -77,18 +72,16 @@ type Window struct {
 type Overview struct {
 	Environment Environment `json:"environment"`
 	Window
-	Changes     []Change    `json:"changes,omitempty"`
-	DataThrough *string     `json:"data_through"`
-	Namespaces  []Namespace `json:"namespaces"`
+	Changes    []Change    `json:"changes,omitempty"`
+	Namespaces []Namespace `json:"namespaces"`
 }
 
 // Stats are totals over a window: sum and avg in milliseconds, error_rate a percentage.
 type Stats struct {
-	Count      int64   `json:"count"`
-	Sum        int64   `json:"sum"`
-	Avg        float64 `json:"avg"`
-	ErrorCount int64   `json:"error_count"`
-	ErrorRate  float64 `json:"error_rate"`
+	Count     int64   `json:"count"`
+	Sum       int64   `json:"sum"`
+	Avg       float64 `json:"avg"`
+	ErrorRate float64 `json:"error_rate"`
 	// Impact is present only where the server reports it (groups and the
 	// namespace total); a pointer keeps a reported zero distinct from absent.
 	Impact *float64 `json:"impact,omitempty"`
@@ -116,21 +109,17 @@ type SeriesEnvelope struct {
 
 type OperationSeriesResponse struct {
 	SeriesEnvelope
-	Selector Selector `json:"selector"`
-	Changes  []Change `json:"changes,omitempty"`
+	Changes []Change `json:"changes,omitempty"`
 }
 
 type RankedOperation struct {
-	Operation string    `json:"operation"`
-	Selector  *Selector `json:"selector,omitempty"`
+	Operation string `json:"operation"`
 	Stats
-	Series Series `json:"series"`
 }
 
-// QueryTotal is the filtered set's totals, with a series when requested.
+// QueryTotal is the filtered set's totals.
 type QueryTotal struct {
 	Stats
-	Series *Series `json:"series,omitempty"`
 }
 
 type QueryGroup struct {
@@ -138,7 +127,6 @@ type QueryGroup struct {
 	Label    string   `json:"label"`
 	Stats
 	SloRates
-	Series *Series `json:"series,omitempty"`
 }
 
 // QueryResponse is the generic GET /api/v1/environments/:environment_id/metrics result.
@@ -160,7 +148,6 @@ type NamespaceOverviewResponse struct {
 
 type OrganizationsResponse struct {
 	Organizations []Organization `json:"organizations"`
-	Pagination    Pagination     `json:"pagination"`
 }
 
 type OverviewsResponse struct {
@@ -168,22 +155,18 @@ type OverviewsResponse struct {
 }
 
 type NamespaceResponse struct {
-	Environment Environment `json:"environment"`
-	Namespace   string      `json:"namespace"`
 	Window
 	Operations []Metric   `json:"operations"`
 	Pagination Pagination `json:"pagination"`
 }
 
 // Change is a deploy detected from the revision the Flare gem reports.
-// RolloutSeconds is null while it is still rolling out, and Bucket, the start
-// of the series bucket it began in, is null when it began before the window.
+// RolloutSeconds is null while it is still rolling out.
 type Change struct {
 	Revision       string   `json:"revision"`
 	Rollback       bool     `json:"rollback"`
 	OccurredAt     string   `json:"occurred_at"`
 	RolloutSeconds *float64 `json:"rollout_seconds"`
-	Bucket         *string  `json:"bucket"`
 }
 
 // ChangesResponse is GET /api/v1/environments/:id/changes.
@@ -205,7 +188,6 @@ type Integration struct {
 }
 
 type IntegrationsResponse struct {
-	Environment  Environment   `json:"environment"`
 	Integrations []Integration `json:"integrations"`
 }
 
@@ -281,12 +263,11 @@ type ErrorOperation struct {
 }
 
 type ErrorResponse struct {
-	Environment Environment      `json:"environment"`
-	Error       ErrorDetail      `json:"error"`
-	Hours       int              `json:"hours"`
-	Operations  []ErrorOperation `json:"operations"`
-	Samples     []ErrorSample    `json:"samples"`
-	Sample      *ErrorOccurrence `json:"sample"`
+	Error      ErrorDetail      `json:"error"`
+	Hours      int              `json:"hours"`
+	Operations []ErrorOperation `json:"operations"`
+	Samples    []ErrorSample    `json:"samples"`
+	Sample     *ErrorOccurrence `json:"sample"`
 }
 
 // TraceSummary is one captured trace. CaptureReason is slow, error, baseline
@@ -302,9 +283,8 @@ type TraceSummary struct {
 }
 
 type TracesResponse struct {
-	Environment Environment    `json:"environment"`
-	Traces      []TraceSummary `json:"traces"`
-	Pagination  Pagination     `json:"pagination"`
+	Traces     []TraceSummary `json:"traces"`
+	Pagination Pagination     `json:"pagination"`
 }
 
 // Span is one span in tree order. Count is set when repeated siblings were
@@ -378,8 +358,7 @@ type TraceRuleDetail struct {
 }
 
 type TraceRulesResponse struct {
-	Environment Environment `json:"environment"`
-	TraceRules  []TraceRule `json:"trace_rules"`
+	TraceRules []TraceRule `json:"trace_rules"`
 }
 
 // TracePick is an operation a dry run would start tracing, or why it can't.
@@ -478,7 +457,6 @@ type AlertPolicy struct {
 // AlertOverrideResponse is the operation after an override was set or
 // removed; Override is null when it follows the environment again.
 type AlertOverrideResponse struct {
-	Environment      Environment    `json:"environment"`
 	Operation        string         `json:"operation"`
 	EnvironmentLevel AlertLevel     `json:"environment_level"`
 	Override         *AlertOverride `json:"override"`
