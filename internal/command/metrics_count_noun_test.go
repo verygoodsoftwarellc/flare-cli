@@ -1,43 +1,45 @@
 package command
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 )
 
-const countNounStats = `"stats":{"count":4,"sum":400,"avg":100,"error_count":1,"error_rate":25}`
+const countNounStats = `{"count":4,"sum":400,"avg":100,"error_count":1,"error_rate":25}`
 
-func countNounEnvelope(namespace string) string {
-	return `{` + environmentJSON + fmt.Sprintf(`,"namespace":%q,`, namespace) + `"hours":24,"bucket":"hour",
-		"buckets":["2026-11-01T12:00:00Z"],"data_through":null,` + countNounStats + `,
-		"series":{"count":[4],"sum":[400],"error_count":[1]},"top_by_sum":[],"top_by_count":[]}`
+func TestCountNounMatchesFlareUnitNames(t *testing.T) {
+	for namespace, want := range map[string]string{
+		"web": "requests", "job": "runs", "db": "queries", "view": "renders", "http": "calls", "cache": "calls", "": "calls",
+	} {
+		if got := countNoun(namespace); got != want {
+			t.Errorf("countNoun(%q) = %q, want %q", namespace, got, want)
+		}
+	}
 }
 
-func TestMetricsSummariesCountInEachNamespacesUnit(t *testing.T) {
-	query := `{` + environmentJSON + `,"hours":24,"bucket":"hour","group_by":[],"sort":"sum","data_through":null,
-		"total":{"count":4,"sum":400,"avg":100,"error_count":1,"error_rate":25},"groups":[]}`
-	for namespace, noun := range map[string]string{
-		"web": "requests", "job": "runs", "db": "queries", "view": "renders", "http": "calls", "cache": "calls",
+func TestMetricsSummariesCountInTheNamespacesUnit(t *testing.T) {
+	envelope := `{` + environmentJSON + `,"namespace":"job","hours":24,"bucket":"hour",
+		"buckets":["2026-11-01T12:00:00Z"],"data_through":null,"stats":` + countNounStats + `,
+		"series":{"count":[4],"sum":[400],"error_count":[1]},"top_by_sum":[],"top_by_count":[]}`
+	newFakeFlare(t, map[string]string{
+		"GET /api/v1/environments/7/namespaces/job":        envelope,
+		"GET /api/v1/environments/7/namespaces/job/series": envelope,
+		"GET /api/v1/environments/7/metrics": `{` + environmentJSON + `,"hours":24,"bucket":"hour","group_by":[],"sort":"sum",
+			"data_through":null,"total":` + countNounStats + `,"groups":[]}`,
+	})
+
+	const runs = "4 runs, 400ms total, 100ms avg, 25.00% errors"
+	for _, args := range [][]string{
+		{"metrics", "namespace-overview", "-e", "7", "-n", "job"},
+		{"metrics", "series", "-e", "7", "-n", "job"},
+		{"metrics", "query", "-e", "7", "-n", "job"},
 	} {
-		newFakeFlare(t, map[string]string{
-			"GET /api/v1/environments/7/namespaces/" + namespace:             countNounEnvelope(namespace),
-			"GET /api/v1/environments/7/namespaces/" + namespace + "/series": countNounEnvelope(namespace),
-			"GET /api/v1/environments/7/metrics":                             query,
-		})
-		want := fmt.Sprintf("4 %s, 400ms total, 100ms avg, 25.00%% errors", noun)
-		for _, args := range [][]string{
-			{"metrics", "namespace-overview", "-e", "7", "-n", namespace},
-			{"metrics", "series", "-e", "7", "-n", namespace},
-			{"metrics", "query", "-e", "7", "-n", namespace},
-		} {
-			output, _, err := runCLI(t, args...)
-			if err != nil {
-				t.Fatalf("%v: %v", args, err)
-			}
-			if !strings.Contains(output, want) {
-				t.Errorf("%v: missing %q in:\n%s", args, want, output)
-			}
+		output, _, err := runCLI(t, args...)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		if !strings.Contains(output, runs) {
+			t.Errorf("%v: missing %q in:\n%s", args, runs, output)
 		}
 	}
 

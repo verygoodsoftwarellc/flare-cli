@@ -149,8 +149,7 @@ func statsCells(count, sum int64, avg, errorRate float64) []string {
 	return []string{fmt.Sprint(count), formatSum(sum), formatMilliseconds(avg), fmt.Sprintf("%.2f%%", errorRate)}
 }
 
-// countNouns names one unit of each namespace as Flare's pages do
-// (UnitNames.plural): anything else, including no namespace, is calls.
+// countNouns mirrors Flare's UnitNames.plural.
 var countNouns = map[string]string{"web": "requests", "job": "runs", "db": "queries", "view": "renders"}
 
 func countNoun(namespace string) string {
