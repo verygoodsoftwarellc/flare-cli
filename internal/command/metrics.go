@@ -149,8 +149,18 @@ func statsCells(count, sum int64, avg, errorRate float64) []string {
 	return []string{fmt.Sprint(count), formatSum(sum), formatMilliseconds(avg), fmt.Sprintf("%.2f%%", errorRate)}
 }
 
-func statsSummary(stats api.Stats) string {
-	return fmt.Sprintf("%d requests, %s total, %s avg, %.2f%% errors", stats.Count, formatSum(stats.Sum), formatMilliseconds(stats.Avg), stats.ErrorRate)
+// countNouns mirrors Flare's UnitNames.plural.
+var countNouns = map[string]string{"web": "requests", "job": "runs", "db": "queries", "view": "renders"}
+
+func countNoun(namespace string) string {
+	if noun, ok := countNouns[namespace]; ok {
+		return noun
+	}
+	return "calls"
+}
+
+func statsSummary(namespace string, stats api.Stats) string {
+	return fmt.Sprintf("%d %s, %s total, %s avg, %.2f%% errors", stats.Count, countNoun(namespace), formatSum(stats.Sum), formatMilliseconds(stats.Avg), stats.ErrorRate)
 }
 
 func impactCell(impact *float64) string {
@@ -461,7 +471,7 @@ func newNamespaceOverviewCommand(options *rootOptions) *cobra.Command {
 			query.Set("limit", strconv.Itoa(limit))
 			return show(command.Context(), options, get(scope.namespacePath(""), query), func(response api.NamespaceOverviewResponse) error {
 				fmt.Fprintf(options.output, "%s %s: %s, %s of environment time (%d %s buckets, %s)\n\n",
-					response.Environment.Name, response.Namespace, statsSummary(response.Stats), impactCell(response.Stats.Impact),
+					response.Environment.Name, response.Namespace, statsSummary(response.Namespace, response.Stats), impactCell(response.Stats.Impact),
 					len(response.Buckets), response.Bucket, dataThrough(response.DataThrough, response.Bucket))
 				fmt.Fprintln(options.output, "Top by sum")
 				if err := writeTable(options.output, operationHeader, rankedRows(response.TopBySum)); err != nil {
@@ -497,7 +507,7 @@ func newSeriesCommand(options *rootOptions) *cobra.Command {
 					return err
 				}
 				fmt.Fprintf(options.output, "%s %s: %s (%d %s buckets, %s)\n\n",
-					response.Environment.Name, response.Namespace, statsSummary(response.Stats),
+					response.Environment.Name, response.Namespace, statsSummary(response.Namespace, response.Stats),
 					len(response.Buckets), response.Bucket, dataThrough(response.DataThrough, response.Bucket))
 				if err := writeTable(options.output, append([]string{"TIME"}, statsHeader...), rows); err != nil {
 					return err
@@ -562,7 +572,7 @@ func newQueryCommand(options *rootOptions) *cobra.Command {
 				query.Set("min_count", strconv.Itoa(minCount))
 			}
 			return show(command.Context(), options, get(scope.environmentPath("/metrics"), query), func(response api.QueryResponse) error {
-				return writeQuery(options, response)
+				return writeQuery(options, scope.Namespace, response)
 			})
 		},
 	}
@@ -573,7 +583,7 @@ func newQueryCommand(options *rootOptions) *cobra.Command {
 	command.Flags().StringVar(&direction, "direction", "desc", "asc or desc")
 	command.Flags().IntVar(&limit, "limit", 10, fmt.Sprintf("groups to return (1-%d, or 1-%d with --series)", maxQueryLimit, maxSeriesLimit))
 	command.Flags().BoolVar(&series, "series", false, "attach a bucketed series to the total and each group (requires --json)")
-	command.Flags().IntVar(&minCount, "min-count", 0, "ignore groups with fewer requests (useful with --sort error_rate)")
+	command.Flags().IntVar(&minCount, "min-count", 0, "ignore groups with a lower count (useful with --sort error_rate)")
 	return command
 }
 
@@ -592,9 +602,9 @@ func validGroupBy(groups string) error {
 	return nil
 }
 
-func writeQuery(options *rootOptions, response api.QueryResponse) error {
+func writeQuery(options *rootOptions, namespace string, response api.QueryResponse) error {
 	fmt.Fprintf(options.output, "%s: %s (%s)\n",
-		response.Environment.Name, statsSummary(response.Total.Stats), dataThrough(response.DataThrough, response.Bucket))
+		response.Environment.Name, statsSummary(namespace, response.Total.Stats), dataThrough(response.DataThrough, response.Bucket))
 	if len(response.Groups) == 0 {
 		return nil
 	}
