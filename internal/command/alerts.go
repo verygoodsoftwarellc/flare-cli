@@ -109,12 +109,14 @@ func newAlertsViewCommand(options *rootOptions) *cobra.Command {
 					{"SLO target", percentValue(alert.SloTarget)},
 					{"Burn rate", windowValues(alert.BurnRate, func(value float64) string { return fmt.Sprintf("%vx", value) })},
 					{"Failure rate", windowValues(alert.FailureRate, func(value float64) string { return fmt.Sprintf("%.2f%%", value*100) })},
+					{"Heartbeat", formatInt(alert.HeartbeatID)},
+					{"Expected", optionalTime(alert.DueAt)},
+					{"Last run", optionalTime(alert.LastSeenAt)},
+					{"Failure", heartbeatFailure(alert)},
 				}
 				if alert.PriorCount != nil {
 					fields = append(fields, [2]string{"Prior count", fmt.Sprintf("%d in %d minutes", *alert.PriorCount, alert.WindowMinutes)})
 				}
-				fields = append(fields, [2]string{"Heartbeat", formatInt(alert.HeartbeatID)}, [2]string{"Expected", optionalTime(alert.DueAt)},
-					[2]string{"Last run", optionalTime(alert.LastSeenAt)}, [2]string{"Failure", heartbeatFailure(alert)})
 				if alert.Change != nil {
 					fields = append(fields, [2]string{"Deploy", alert.Change.Revision + " at " + localTime(alert.Change.OccurredAt)})
 				}
@@ -137,11 +139,9 @@ func newAlertsViewCommand(options *rootOptions) *cobra.Command {
 func surgeFields(alert api.Alert) [][2]string {
 	surge := alert.Error
 	if surge.Count != nil {
-		usually := strconv.FormatFloat(math.Round(surge.HourlyAverage*10)/10, 'f', -1, 64)
-		if usually == "0" {
-			usually = "close to none"
-		} else {
-			usually += " an hour"
+		usually := "close to none"
+		if average := math.Round(surge.HourlyAverage*10) / 10; average != 0 {
+			usually = strconv.FormatFloat(average, 'f', -1, 64) + " an hour"
 		}
 		return [][2]string{{"Spike", fmt.Sprintf("%d this hour, usually %s (averaged over %d hours)", *surge.Count, usually, surge.BaselineHours)}}
 	}

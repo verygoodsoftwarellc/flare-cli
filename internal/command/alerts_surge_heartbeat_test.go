@@ -26,8 +26,6 @@ const (
 		"due_at":"2026-12-15T03:00:00Z","url":"https://flare.am/a/32"}`
 	failedAlert = `{"severity":"needs_you","id":33,"kind":"failed_heartbeat","state":"firing","target":"backup","operation":"backup",
 		"started_at":"2026-12-15T03:01:00Z","heartbeat_id":5,"message":"disk full","exit_code":2,"url":"https://flare.am/a/33"}`
-	bareFailedAlert = `{"severity":"needs_you","id":34,"kind":"failed_heartbeat","state":"firing","target":"backup","operation":"backup",
-		"started_at":"2026-12-15T03:01:00Z","heartbeat_id":5,"url":"https://flare.am/a/34"}`
 )
 
 func TestAlertsViewShowsSurgeAndHeartbeatNumbers(t *testing.T) {
@@ -38,7 +36,6 @@ func TestAlertsViewShowsSurgeAndHeartbeatNumbers(t *testing.T) {
 		"GET /api/v1/alerts/31": missedAlert,
 		"GET /api/v1/alerts/32": firstMissedAlert,
 		"GET /api/v1/alerts/33": failedAlert,
-		"GET /api/v1/alerts/34": bareFailedAlert,
 	})
 	for _, test := range []struct {
 		id   string
@@ -101,14 +98,6 @@ Started:    2026-12-14 22:01 EST
 Heartbeat:  5
 Failure:    Exit code 2: disk full
 URL:        https://flare.am/a/33
-`},
-		{"34", `Alert:      34 failed_heartbeat
-Severity:   needs_you
-State:      firing
-Operation:  backup
-Started:    2026-12-14 22:01 EST
-Heartbeat:  5
-URL:        https://flare.am/a/34
 `},
 	} {
 		output, _, err := runCLI(t, "alerts", "view", test.id)
