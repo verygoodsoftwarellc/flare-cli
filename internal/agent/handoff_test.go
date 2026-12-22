@@ -26,14 +26,34 @@ func TestHandoffNameMatchesTheGems(t *testing.T) {
 	}
 }
 
-func TestHandoffListsTheDisksSent(t *testing.T) {
+func TestHandoffListsWhatWasSent(t *testing.T) {
 	metrics := []Metric{
-		{Target: "memory", Operation: "used_pct"},
+		{Target: "memory", Operation: "used_pct"}, {Target: "memory", Operation: "total_bytes"},
 		{Target: "disk:/", Operation: "used_pct"}, {Target: "disk:/", Operation: "total_bytes"},
 		{Target: "disk:/data", Operation: "used_pct"},
 	}
-	if got := handoffFor("db-1", metrics); !reflect.DeepEqual(got, handoff{Hostname: "db-1", Disks: []string{"/", "/data"}}) {
+	if got := handoffFor("db-1", metrics); !reflect.DeepEqual(got, handoff{Hostname: "db-1", Targets: []string{"memory", "disk:/", "disk:/data"}}) {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestStoppingLeavesAHandoffAnotherAgentWroteSince(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "handoff.json")
+	ours, err := writeHandoff(path, handoff{Hostname: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeHandoff(path, handoff{Hostname: "service"}); err != nil {
+		t.Fatal(err)
+	}
+
+	removeHandoff(path, ours)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("removed the service's handoff: %v", err)
+	}
+	removeHandoff(path, nil)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("removed a handoff it never wrote: %v", err)
 	}
 }
 

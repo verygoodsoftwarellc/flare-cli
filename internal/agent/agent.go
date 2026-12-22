@@ -55,10 +55,9 @@ func (agent *Agent) Run(ctx context.Context) {
 	// needs two readings; after that, nothing means nothing readable.
 	// Said once per stretch of nothing.
 	samples, warned, warnedHandoff := 0, false, false
-	if agent.HandoffPath != "" {
-		// The app picks the host back up at its next flush.
-		defer os.Remove(agent.HandoffPath)
-	}
+	var written os.FileInfo
+	// The app picks the host back up at its next flush.
+	defer func() { removeHandoff(agent.HandoffPath, written) }()
 	for {
 		metrics := agent.Sampler.Sample(time.Now())
 		samples++
@@ -73,7 +72,10 @@ func (agent *Agent) Run(ctx context.Context) {
 			fmt.Fprintf(agent.Log, "flare agent: %v\n", err)
 		}
 		if err == nil && len(metrics) > 0 && agent.HandoffPath != "" {
-			if err := writeHandoff(agent.HandoffPath, handoffFor(agent.Sampler.Hostname, metrics)); err != nil && !warnedHandoff {
+			info, err := writeHandoff(agent.HandoffPath, handoffFor(agent.Sampler.Hostname, metrics))
+			if err == nil {
+				written = info
+			} else if !warnedHandoff {
 				fmt.Fprintf(agent.Log, "flare agent: %v: an app on this machine using the flare gem will report this host too\n", err)
 				warnedHandoff = true
 			}

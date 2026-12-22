@@ -38,34 +38,47 @@ func normalizeKey(key string) string {
 }
 
 // handoff is what the app needs to step back without losing anything: the
-// name to send any disk the agent doesn't cover under, and the disks it does.
+// name to send under, and what the agent sent (cpu, memory, swap, disk:/),
+// so the app sends the rest, like a disk only it watches.
 type handoff struct {
 	Hostname string   `json:"hostname"`
-	Disks    []string `json:"disks"`
+	Targets  []string `json:"targets"`
 }
 
 func handoffFor(hostname string, metrics []Metric) handoff {
-	disks := []string{}
+	targets := []string{}
 	for _, metric := range metrics {
-		if mount, ok := strings.CutPrefix(metric.Target, "disk:"); ok && metric.Operation == "used_pct" {
-			disks = append(disks, mount)
+		if metric.Operation == "used_pct" {
+			targets = append(targets, metric.Target)
 		}
 	}
-	return handoff{Hostname: hostname, Disks: disks}
+	return handoff{Hostname: hostname, Targets: targets}
 }
 
-// writeHandoff replaces path in one rename, so an app never reads half.
-func writeHandoff(path string, value handoff) error {
+// writeHandoff replaces path in one rename, so an app never reads half, and
+// returns what it wrote, so the agent removes only its own.
+func writeHandoff(path string, value handoff) (os.FileInfo, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
+		return nil, err
 	}
 	data, err := json.Marshal(value)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	temporary := path + ".tmp"
 	if err := os.WriteFile(temporary, data, 0o644); err != nil {
-		return err
+		return nil, err
 	}
-	return os.Rename(temporary, path)
+	if err := os.Rename(temporary, path); err != nil {
+		return nil, err
+	}
+	return os.Stat(path)
+}
+
+// removeHandoff leaves a file another agent wrote since, like the service's
+// while someone tries agent run by hand.
+func removeHandoff(path string, written os.FileInfo) {
+	if current, err := os.Stat(path); err == nil && written != nil && os.SameFile(current, written) {
+		os.Remove(path)
+	}
 }
