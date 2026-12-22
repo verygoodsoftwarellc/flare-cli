@@ -52,3 +52,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: gh release upload "$TAG" "$RUNNER_TEMP"/dist/* --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Install it with install.sh
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          FLARE_CLI_INSTALL_DIR="$RUNNER_TEMP/bin" FLARE_CLI_VERSION="$TAG" sh install.sh
+          "$RUNNER_TEMP/bin/flare-cli" --version | grep -qxF "flare-cli version $TAG"

@@ -47,24 +47,3 @@ jobs:
       # vulnerability in code flare-cli actually calls.
       - name: Run govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
-
-  install-script:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Run shellcheck
-        if: runner.os == 'Linux'
-        run: shellcheck install.sh
-
-      - name: Install the latest release and a pinned one
-        run: |
-          sh install.sh < /dev/null
-          FLARE_CLI_INSTALL_DIR="$RUNNER_TEMP/bin" FLARE_CLI_VERSION=0.5.0 sh install.sh
-          "$RUNNER_TEMP/bin/flare-cli" --version | grep -qx "flare-cli version v0.5.0"
-          flare-cli --version

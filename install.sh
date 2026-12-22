@@ -29,14 +29,13 @@ case $(uname -m) in
 esac
 
 # A shell running under Rosetta reports x86_64 on Apple Silicon.
-if [ "$os" = darwin ] && [ "$arch" = amd64 ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then
+if [ "$os" = darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
   arch=arm64
 fi
 
 case $version in
   latest) base=https://github.com/$repo/releases/latest/download ;;
-  v*) base=https://github.com/$repo/releases/download/$version ;;
-  *) base=https://github.com/$repo/releases/download/v$version ;;
+  *) base=https://github.com/$repo/releases/download/v${version#v} ;;
 esac
 
 asset=flare-cli_${os}_${arch}.tar.gz
@@ -75,26 +74,17 @@ actual=$(sha256 "$tmp/$asset")
 
 tar -xzf "$tmp/$asset" -C "$tmp" flare-cli
 
-need_sudo=
+sudo=
 if ! mkdir -p "$dir" 2>/dev/null || [ ! -w "$dir" ]; then
   command -v sudo >/dev/null 2>&1 || fail "can't write to $dir: run as root, or set FLARE_CLI_INSTALL_DIR to a directory you own"
   echo "Installing to $dir with sudo"
-  need_sudo=1
+  sudo=sudo
+  sudo mkdir -p "$dir"
 fi
 
-as_owner() {
-  if [ -n "$need_sudo" ]; then
-    sudo "$@"
-  else
-    "$@"
-  fi
-}
-
 # Renaming over the old binary works even while flare-agent is running it.
-as_owner mkdir -p "$dir"
-as_owner cp "$tmp/flare-cli" "$dir/.flare-cli.new"
-as_owner chmod 0755 "$dir/.flare-cli.new"
-as_owner mv -f "$dir/.flare-cli.new" "$dir/flare-cli"
+$sudo install -m 0755 "$tmp/flare-cli" "$dir/.flare-cli.new"
+$sudo mv -f "$dir/.flare-cli.new" "$dir/flare-cli"
 
 echo "Installed $("$dir/flare-cli" --version) at $dir/flare-cli"
 
@@ -103,7 +93,7 @@ case ":$PATH:" in
   *) echo "$dir isn't on your PATH: add it, or run $dir/flare-cli" ;;
 esac
 
-if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet flare-agent 2>/dev/null &&
-  systemctl show flare-agent -p ExecStart --value 2>/dev/null | grep -qF "path=$dir/flare-cli "; then
+if systemctl is-active --quiet flare-agent 2>/dev/null &&
+  systemctl show flare-agent -p ExecStart --value | grep -qF "path=$dir/flare-cli "; then
   echo "Restart flare-agent to run this version: sudo systemctl restart flare-agent"
 fi

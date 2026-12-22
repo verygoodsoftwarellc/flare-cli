@@ -8,7 +8,13 @@ Read application performance data from [Flare](https://flare.am) through its RES
 curl -fsSL https://raw.githubusercontent.com/verygoodsoftwarellc/flare-cli/main/install.sh | sh
 ```
 
-That installs the latest release for macOS or Linux into `/usr/local/bin` (with sudo if it needs it), after checking the download against the release's `checksums.txt`. Run it again to upgrade. To pin a version or install somewhere else, set them on `sh`: `curl -fsSL … | FLARE_CLI_VERSION=v0.6.0 FLARE_CLI_INSTALL_DIR=~/bin sh`. Then check it works:
+That installs the latest release for macOS or Linux into `/usr/local/bin`, using sudo if it needs to, and checks it against the release's `checksums.txt`. Run it again to upgrade. To pin a version or install somewhere else:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/verygoodsoftwarellc/flare-cli/main/install.sh | FLARE_CLI_VERSION=v0.6.0 FLARE_CLI_INSTALL_DIR=~/bin sh
+```
+
+Then check it works:
 
 ```sh
 flare-cli --help
