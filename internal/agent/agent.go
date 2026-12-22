@@ -31,9 +31,10 @@ type Agent struct {
 	Interval    time.Duration
 	Log         io.Writer
 	HTTP        *http.Client
-	// LockPath, when set, is held while the agent runs (HostLockName).
-	LockPath string
-	gzip     *gzip.Writer
+	// HandoffPath, when set, is rewritten after each minute delivered
+	// (HandoffName) and removed when Run returns.
+	HandoffPath string
+	gzip        *gzip.Writer
 }
 
 // NewHTTPClient never follows a redirect, so the key and body only ever go
@@ -53,19 +54,12 @@ func (agent *Agent) Run(ctx context.Context) {
 	// The first sample can be empty where only CPU is readable, since CPU
 	// needs two readings; after that, nothing means nothing readable.
 	// Said once per stretch of nothing.
-	samples, warned := 0, false
-	// Tried every interval: an app checking the lock at the same moment
-	// holds it shared for an instant.
-	var lock *os.File
-	defer func() {
-		if lock != nil {
-			lock.Close()
-		}
-	}()
+	samples, warned, warnedHandoff := 0, false, false
+	if agent.HandoffPath != "" {
+		// The app picks the host back up at its next flush.
+		defer os.Remove(agent.HandoffPath)
+	}
 	for {
-		if lock == nil && agent.LockPath != "" {
-			lock, _ = holdHostLock(agent.LockPath)
-		}
 		metrics := agent.Sampler.Sample(time.Now())
 		samples++
 		if len(metrics) > 0 {
@@ -74,8 +68,15 @@ func (agent *Agent) Run(ctx context.Context) {
 			fmt.Fprintf(agent.Log, "flare agent: nothing to send: is /proc readable under %s?\n", agent.Sampler.Reader.Root)
 			warned = true
 		}
-		if err := agent.Send(ctx, metrics); err != nil && ctx.Err() == nil {
+		err := agent.Send(ctx, metrics)
+		if err != nil && ctx.Err() == nil {
 			fmt.Fprintf(agent.Log, "flare agent: %v\n", err)
+		}
+		if err == nil && len(metrics) > 0 && agent.HandoffPath != "" {
+			if err := writeHandoff(agent.HandoffPath, handoffFor(agent.Sampler.Hostname, metrics)); err != nil && !warnedHandoff {
+				fmt.Fprintf(agent.Log, "flare agent: %v: an app on this machine using the flare gem will report this host too\n", err)
+				warnedHandoff = true
+			}
 		}
 		select {
 		case <-ctx.Done():

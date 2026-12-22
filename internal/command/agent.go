@@ -67,8 +67,8 @@ func newAgentCommand(options *rootOptions) *cobra.Command {
 			}
 			ctx, stop := signal.NotifyContext(command.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			lockPath := filepath.Join(agent.HostLockDir, agent.HostLockName(destination))
-			(&agent.Agent{Destination: destination, Sampler: run.sampler(), Interval: time.Minute, Log: options.errors, HTTP: agent.NewHTTPClient(), LockPath: lockPath}).Run(ctx)
+			handoff := filepath.Join(agent.HandoffDir, agent.HandoffName(destination))
+			(&agent.Agent{Destination: destination, Sampler: run.sampler(), Interval: time.Minute, Log: options.errors, HTTP: agent.NewHTTPClient(), HandoffPath: handoff}).Run(ctx)
 			return nil
 		},
 	}
