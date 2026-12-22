@@ -82,11 +82,17 @@ if ! mkdir -p "$dir" 2>/dev/null || [ ! -w "$dir" ]; then
   sudo mkdir -p "$dir"
 fi
 
-# Renaming over the old binary works even while flare-agent is running it.
-$sudo install -m 0755 "$tmp/flare-cli" "$dir/.flare-cli.new"
-$sudo mv -f "$dir/.flare-cli.new" "$dir/flare-cli"
+# Staged beside the old binary and renamed over it, which works even while
+# flare-agent is running it. The run's own name keeps parallel installs apart.
+new=$dir/.flare-cli.new.$$
+$sudo install -m 0755 "$tmp/flare-cli" "$new"
+if ! installed=$("$new" --version); then
+  $sudo rm -f "$new"
+  fail "the downloaded flare-cli doesn't run on this machine; the existing install is unchanged"
+fi
+$sudo mv -f "$new" "$dir/flare-cli"
 
-echo "Installed $("$dir/flare-cli" --version) at $dir/flare-cli"
+echo "Installed flare-cli ${installed##* } at $dir/flare-cli"
 
 case ":$PATH:" in
   *":$dir:"*) ;;
