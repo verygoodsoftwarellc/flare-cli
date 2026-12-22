@@ -429,10 +429,14 @@ func newNamespaceCommand(options *rootOptions) *cobra.Command {
 			page.apply(query)
 			return show(command.Context(), options, get(scope.namespacePath("/operations"), query), func(response api.NamespaceResponse) error {
 				nextPageHint(options, "operations", response.Pagination.Next)
+				header, rows := operationHeader, metricRows
 				if latency {
-					return writeTable(options.output, latencyOperationHeader, latencyMetricRows(response.Operations))
+					header, rows = latencyOperationHeader, latencyMetricRows
 				}
-				return writeTable(options.output, operationHeader, metricRows(response.Operations))
+				header, table := withSloColumn(sort, header, rows(response.Operations), func(row int) api.SloRates {
+					return response.Operations[row].SloRates
+				})
+				return writeTable(options.output, header, table)
 			})
 		},
 	}
