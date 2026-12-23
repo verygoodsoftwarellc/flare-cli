@@ -5,21 +5,22 @@ Read application performance data from [Flare](https://flare.am) through its RES
 ## Install
 
 ```sh
-go install github.com/verygoodsoftwarellc/flare-cli@latest
+curl -fsSL https://raw.githubusercontent.com/verygoodsoftwarellc/flare-cli/main/install.sh | sh
 ```
 
-This installs `flare-cli` into `$(go env GOPATH)/bin`. Make sure that directory is on your `PATH`, then verify the installation:
+That installs the latest release for macOS or Linux into `/usr/local/bin`, using sudo if it needs to, and checks it against the release's `checksums.txt`. Run it again to upgrade. To pin a version or install somewhere else:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/verygoodsoftwarellc/flare-cli/main/install.sh | FLARE_CLI_VERSION=v0.6.0 FLARE_CLI_INSTALL_DIR=~/bin sh
+```
+
+Then check it works:
 
 ```sh
 flare-cli --help
 ```
 
-Without Go, releases after v0.3.0 attach prebuilt binaries for macOS, Linux, and Windows (`flare-cli_<os>_<arch>.tar.gz`, with `checksums.txt`) to the [releases page](https://github.com/verygoodsoftwarellc/flare-cli/releases). For example, on an Apple Silicon Mac:
-
-```sh
-curl -fsSL https://github.com/verygoodsoftwarellc/flare-cli/releases/latest/download/flare-cli_darwin_arm64.tar.gz | tar -xz flare-cli
-sudo mv flare-cli /usr/local/bin/
-```
+With Go, `go install github.com/verygoodsoftwarellc/flare-cli@latest` installs it into `$(go env GOPATH)/bin` instead. Releases also attach binaries for macOS, Linux and Windows (`flare-cli_<os>_<arch>.tar.gz`, with `checksums.txt`) to the [releases page](https://github.com/verygoodsoftwarellc/flare-cli/releases).
 
 `flare-cli` is the standalone CLI for Flare's API. The Flare Ruby gem has separate, project-local commands for configuring and diagnosing a Rails application:
 
@@ -104,7 +105,7 @@ See what it would send first:
 flare-cli agent check
 ```
 
-On a Linux server with systemd, install it as a service. The key comes from `FLARE_KEY` or a pipe, so it stays out of your shell history:
+On a Linux server with systemd, install flare-cli with the script above, then install the agent as a service. The key comes from `FLARE_KEY` or a pipe, so it stays out of your shell history:
 
 ```sh
 printf %s "$FLARE_KEY" | sudo flare-cli agent install --project shop
@@ -113,7 +114,7 @@ journalctl -u flare-agent -f
 
 That writes `/etc/flare/agent.env` (owner-only, with the key and your settings) and `/etc/systemd/system/flare-agent.service` (a throwaway user that can read `/proc` but write nothing), then starts it. `--disk /,/data` reports more disks, `--hostname` names the host, and running it again changes them. `--dry-run` prints both files instead. To remove it: `sudo systemctl disable --now flare-agent && sudo rm /etc/systemd/system/flare-agent.service /etc/flare/agent.env`.
 
-A Ruby app on the same server using the flare gem with the same key, project and environment leaves host metrics to the agent while the agent is delivering them, so the server shows up once, under the agent's name. Anything the agent doesn't send, like a disk only the app watches, is still sent, under that name. If the agent stops, the app picks the host back up within a minute, or within a few if the agent can't reach Flare. Apps in containers keep reporting their own container, against its limits.
+A Ruby app on the same server using the flare gem with the same key, project and environment leaves host metrics to the agent while the agent is delivering them, so the server shows up once, under the agent's name. Anything the agent doesn't send, like a disk only the app watches, is still sent, under that name. If the agent stops, the app picks the host back up within a minute, or within a few if the agent can't reach Flare. Apps in containers keep reporting their own container: against its CPU and memory limits, or, without limits (Kamal and Docker by default), as its share of the host's.
 
 In a container, mount the host and point `--root` at it, so it reports the host rather than itself:
 
