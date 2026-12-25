@@ -431,6 +431,13 @@ type Alert struct {
 	LastSeenAt  *string `json:"last_seen_at"`
 	ExitCode    *int64  `json:"exit_code"`
 	Message     string  `json:"message"`
+
+	// Resource, Percent, Threshold and TotalBytes (when there's a size) are
+	// set on host alerts, with WindowMinutes.
+	Resource   string  `json:"resource"`
+	Percent    float64 `json:"percent"`
+	Threshold  float64 `json:"threshold"`
+	TotalBytes int64   `json:"total_bytes"`
 }
 
 type AlertsResponse struct {
@@ -463,6 +470,7 @@ type AlertPolicy struct {
 	Enabled     bool        `json:"enabled"`
 	AlertLevel
 	DeployRegressions bool            `json:"deploy_regressions"`
+	SystemAlerts      bool            `json:"system_alerts"`
 	Overrides         []AlertOverride `json:"overrides"`
 }
 

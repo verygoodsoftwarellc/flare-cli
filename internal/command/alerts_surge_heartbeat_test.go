@@ -119,7 +119,7 @@ func TestAlertsListHelpNamesEveryKind(t *testing.T) {
 	}
 	// Flare's AlertIncidentRecord kinds.
 	for _, kind := range []string{"fast_burn", "slow_burn", "silence", "deploy_regression", "new_error", "error_regression",
-		"error_spike", "error_spray", "missed_heartbeat", "failed_heartbeat"} {
+		"error_spike", "error_spray", "missed_heartbeat", "failed_heartbeat", "system_high", "system_critical"} {
 		if !strings.Contains(list.Long, kind) {
 			t.Errorf("alerts list help doesn't name %s", kind)
 		}

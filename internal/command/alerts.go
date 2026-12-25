@@ -51,7 +51,8 @@ func newAlertsListCommand(options *rootOptions) *cobra.Command {
 		Long: "Kind is fast_burn (failing now), slow_burn (failing for hours), silence (no traffic), deploy_regression " +
 			"(bad deploy), new_error, error_regression (a resolved error came back), error_spike (an error far above its usual " +
 			"hourly count), error_spray (an error spreading to operations it hadn't hit), or missed_heartbeat and failed_heartbeat " +
-			"(a job's run never came or failed); severity is needs_you or worth_a_look; " +
+			"(a job's run never came or failed), or system_high and system_critical (a host running high on disk, memory, swap " +
+			"or CPU); severity is needs_you or worth_a_look; " +
 			"state is firing, resolved, or reported (deploy regressions and error alerts, which never resolve). " +
 			"--state filters. Read one with `alerts view`.",
 		RunE: func(command *cobra.Command, _ []string) error {
@@ -95,7 +96,7 @@ func newAlertsViewCommand(options *rootOptions) *cobra.Command {
 		Short: "Show one alert",
 		Long: "One alert by id, from `alerts list` or a webhook or Slack message: kind, severity, state, the operation, " +
 			"when it started and resolved, its numbers (burn and failure rates, an error spike's or spread's counts, a " +
-			"heartbeat's expected and last run, or the deploy's before and after with --json) and a link to its chart.",
+			"heartbeat's expected and last run, a host's usage, or the deploy's before and after with --json) and a link to its chart.",
 		Args: idArgument("alert"),
 		RunE: func(command *cobra.Command, args []string) error {
 			return show(command.Context(), options, get(recordPath("alerts", parseID(args), ""), nil), func(alert api.Alert) error {
@@ -113,6 +114,9 @@ func newAlertsViewCommand(options *rootOptions) *cobra.Command {
 					{"Expected", optionalTime(alert.DueAt)},
 					{"Last run", optionalTime(alert.LastSeenAt)},
 					{"Failure", heartbeatFailure(alert)},
+				}
+				if alert.Resource != "" {
+					fields = append(fields, [2]string{"Usage", hostUsage(alert)})
 				}
 				if alert.PriorCount != nil {
 					fields = append(fields, [2]string{"Prior count", fmt.Sprintf("%d in %d minutes", *alert.PriorCount, alert.WindowMinutes)})
@@ -153,6 +157,59 @@ func surgeFields(alert api.Alert) [][2]string {
 		operations += fmt.Sprintf(" and %d more", more)
 	}
 	return [][2]string{{"Spread", fmt.Sprintf("Hit %d new operations this hour", surge.NewCount)}, {"New operations", operations}}
+}
+
+// hostUsage is a host alert's numbers as Flare words them: "Memory at 96% of
+// 2 GB for 5 minutes (alerts at 95%)".
+func hostUsage(alert api.Alert) string {
+	var name string
+	switch alert.Resource {
+	case "disk":
+		name = "Disk " + strings.TrimPrefix(alert.Target, "disk:")
+	case "cpu":
+		name = "CPU"
+	case "cpu_throttled":
+		name = "CPU throttled"
+	default:
+		name = strings.ToUpper(alert.Resource[:1]) + alert.Resource[1:]
+	}
+	of := ""
+	if alert.TotalBytes > 0 {
+		of = " of " + humanSize(alert.TotalBytes)
+	}
+	return fmt.Sprintf("%s at %s%s for %d minutes (alerts at %s)", name, flarePercent(alert.Percent), of, alert.WindowMinutes,
+		flarePercent(alert.Threshold))
+}
+
+// flarePercent rounds as Flare's alerts do: whole numbers from 10%, one
+// decimal below.
+func flarePercent(value float64) string {
+	if value >= 10 {
+		value = math.Round(value)
+	} else {
+		value = math.Round(value*10) / 10
+	}
+	return strconv.FormatFloat(value, 'f', -1, 64) + "%"
+}
+
+// humanSize is Rails' number_to_human_size, which Flare's alerts use: powers
+// of 1024 to three significant digits, "2 GB", "7.45 GB".
+func humanSize(bytes int64) string {
+	if bytes < 1024 {
+		if bytes == 1 {
+			return "1 Byte"
+		}
+		return fmt.Sprintf("%d Bytes", bytes)
+	}
+	units := []string{"KB", "MB", "GB", "TB", "PB", "EB"}
+	value, unit := float64(bytes)/1024, 0
+	for value >= 1024 {
+		value /= 1024
+		unit++
+	}
+	scale := math.Pow10(2 - int(math.Floor(math.Log10(value))))
+	value = math.Round(value*scale) / scale
+	return strconv.FormatFloat(value, 'f', -1, 64) + " " + units[unit]
 }
 
 // heartbeatFailure is what a failed run sent, as Flare words it: "Exit code
@@ -235,9 +292,9 @@ func newAlertPolicyViewCommand(options *rootOptions) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "view",
 		Short: "Show an environment's alert settings and overrides",
-		Long: "Whether alerts are on, the level (" + levelsHelp + "), whether deploy regressions alert, and the operations " +
-			"alerting at their own level or muted. An environment without settings yet reads as off, balanced, deploy " +
-			"regressions on. Needs permission to manage the project's environments.",
+		Long: "Whether alerts are on, the level (" + levelsHelp + "), whether deploy regressions and hosts alert, and the " +
+			"operations alerting at their own level or muted. An environment without settings yet reads as off, balanced, " +
+			"deploy regressions and hosts on. Needs permission to manage the project's environments.",
 		RunE: func(command *cobra.Command, _ []string) error {
 			if err := environment.validate(); err != nil {
 				return err
@@ -257,6 +314,7 @@ func writeAlertPolicy(options *rootOptions, policy api.AlertPolicy) error {
 		{"Enabled", yesNo(policy.Enabled)},
 		{"Level", levelText(policy.AlertLevel)},
 		{"Deploy regressions", yesNo(policy.DeployRegressions)},
+		{"Hosts", yesNo(policy.SystemAlerts)},
 	}); err != nil {
 		return err
 	}
@@ -269,14 +327,14 @@ func writeAlertPolicy(options *rootOptions, policy api.AlertPolicy) error {
 
 func newAlertPolicyUpdateCommand(options *rootOptions) *cobra.Command {
 	var environment environmentFlag
-	var enabled, deployRegressions bool
+	var enabled, deployRegressions, systemAlerts bool
 	var level string
 	command := &cobra.Command{
 		Use:   "update",
 		Short: "Change an environment's alert settings",
 		Long: "--enabled turns alerts on or off, --level picks how soon they fire (" + levelsHelp + "; balanced is the " +
-			"default), and --deploy-regressions turns bad-deploy alerts on or off. Give at least one; the rest stay as " +
-			"they are. Needs the alerts:write scope and permission to manage the project's environments.",
+			"default), --deploy-regressions turns bad-deploy alerts on or off, and --system-alerts turns host alerts on or " +
+			"off. Give at least one; the rest stay as they are. Needs the alerts:write scope and permission to manage the project's environments.",
 		Example: "  flare-cli alerts policy update -e 123 --enabled --level balanced\n  flare-cli alerts policy update -e 123 --enabled=false",
 		RunE: func(command *cobra.Command, _ []string) error {
 			if err := environment.validate(); err != nil {
@@ -296,8 +354,11 @@ func newAlertPolicyUpdateCommand(options *rootOptions) *cobra.Command {
 			if flags.Changed("deploy-regressions") {
 				body["deploy_regressions"] = deployRegressions
 			}
+			if flags.Changed("system-alerts") {
+				body["system_alerts"] = systemAlerts
+			}
 			if len(body) == 0 {
-				return errors.New("give at least one of --enabled, --level or --deploy-regressions")
+				return errors.New("give at least one of --enabled, --level, --deploy-regressions or --system-alerts")
 			}
 			call := request{method: http.MethodPut, path: environment.path("/alert_policy"), body: body}
 			return show(command.Context(), options, call, func(policy api.AlertPolicy) error {
@@ -309,6 +370,7 @@ func newAlertPolicyUpdateCommand(options *rootOptions) *cobra.Command {
 	command.Flags().BoolVar(&enabled, "enabled", false, "turn alerts on (--enabled) or off (--enabled=false)")
 	command.Flags().StringVar(&level, "level", "", "how soon alerts fire: "+strings.Join(alertLevels, ", "))
 	command.Flags().BoolVar(&deployRegressions, "deploy-regressions", false, "turn bad-deploy alerts on, or off with =false")
+	command.Flags().BoolVar(&systemAlerts, "system-alerts", false, "turn alerts for hosts running high on disk, memory, swap or CPU on, or off with =false")
 	return command
 }
 

@@ -74,7 +74,7 @@ func TestEndpointCommandsRenderTables(t *testing.T) {
 			"started_at":"2026-11-01T12:00:00Z","resolved_at":"2026-11-01T12:30:00Z","slo_target":99.5,"burn_rate":{"1h":14.4,"5m":null},
 			"failure_rate":{"1h":0.072},"suspect_change":{"id":1,"revision":"0123456789ab","occurred_at":"2026-11-01T11:55:00Z"},"url":"https://flare.am/a/11"}`,
 		"GET /api/v1/environments/7/alert_policy": `{` + environmentJSON + `,"enabled":true,"level":"balanced","slo_target":99.5,
-			"deploy_regressions":false,"overrides":[
+			"deploy_regressions":false,"system_alerts":true,"overrides":[
 			{"namespace":"job","service":null,"target":"EventJob","operation":"EventJob","level":null,"slo_target":null,"muted":true,"muted_until":null},
 			{"namespace":"web","service":"rails","target":"UsersController#show","operation":"UsersController#show","level":"quiet","slo_target":99.0,
 			 "muted":false,"muted_until":null}]}`,
@@ -154,6 +154,7 @@ func TestEndpointCommandsRenderTables(t *testing.T) {
 			"Enabled:             yes",
 			"Level:               balanced (99.5%)",
 			"Deploy regressions:  no",
+			"Hosts:               yes",
 			"EventJob              job        -        EventJob              -            until unmuted",
 			"UsersController#show  web        rails    UsersController#show  quiet (99%)  no"}, ""},
 		{[]string{"alerts", "override", "set", "-e", "7", "-n", "job", "--target", "EventJob", "--mute", "1d"}, []string{
