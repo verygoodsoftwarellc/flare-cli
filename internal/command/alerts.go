@@ -1,7 +1,6 @@
 package command
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -172,8 +171,7 @@ func hostUsage(alert api.Alert) string {
 	case "cpu_throttled":
 		name = "CPU throttled"
 	default:
-		name = cmp.Or(alert.Target, alert.Resource)
-		name = strings.ToUpper(name[:1]) + name[1:]
+		name = strings.ToUpper(alert.Resource[:1]) + alert.Resource[1:]
 	}
 	of := ""
 	if alert.TotalBytes > 0 {
@@ -205,17 +203,12 @@ func humanSize(bytes int64) string {
 	}
 	units := []string{"KB", "MB", "GB", "TB", "PB", "EB"}
 	value, unit := float64(bytes)/1024, 0
-	for value >= 1024 && unit < len(units)-1 {
+	for value >= 1024 {
 		value /= 1024
 		unit++
 	}
-	if digits := int(math.Floor(math.Log10(value))) + 1; digits > 3 {
-		scale := math.Pow10(digits - 3)
-		value = math.Round(value/scale) * scale
-	} else {
-		scale := math.Pow10(3 - digits)
-		value = math.Round(value*scale) / scale
-	}
+	scale := math.Pow10(2 - int(math.Floor(math.Log10(value))))
+	value = math.Round(value*scale) / scale
 	return strconv.FormatFloat(value, 'f', -1, 64) + " " + units[unit]
 }
 
